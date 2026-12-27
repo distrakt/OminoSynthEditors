@@ -40,7 +40,7 @@ export const RAW_SINGLE_BYTES = 95; // s0..s94 (s94 = checksum)
 export const SYSEX_HEADER_LEN = 8;
 export const SYSEX_LENGTH = SYSEX_HEADER_LEN + RAW_SINGLE_BYTES + 1; // 104 bytes
 
-export const SOURCE_MODES = ['One', 'Twin', 'Double'];
+export const SOURCE_MODES = ['Normal', 'Twin', 'Double'];
 export const POLY_MODES = ['Poly 1', 'Poly 2', 'Solo'];
 export const SUBMIX_CHANNELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 export const OUTPUT_PATCH_LABELS = Array.from({ length: 16 }, (_, i) => `Out ${i + 1}`);
@@ -223,7 +223,7 @@ function buildSourceParams(n) {
       group: `s${n}-mute`,
       onLabel: 'On',
       offLabel: 'Muted',
-      description: `Enable or mute Source ${n} (s14 bit ${idx}; updates live via D-16 Scratch dump)`,
+      hint: `Enable or mute Source ${n} (s14 bit ${idx}; updates live via D-16 Scratch dump)`,
     },
     {
       key: `s${n}wave`,
@@ -239,7 +239,7 @@ function buildSourceParams(n) {
       section: srcSec,
       group: `s${n}-main`,
       formatValue: formatWave,
-      description: `Source ${n} 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)`,
+      hint: `Source ${n} 16-bit ROM waveform (1–256: DC, Kicks, Snares, Toms, Cymbals, Perc, Reverse, Body, Split)`,
     },
     {
       key: `s${n}coarse`,
@@ -257,7 +257,7 @@ function buildSourceParams(n) {
       section: srcSec,
       group: `s${n}-main`,
       formatValue: formatCoarse,
-      description: `Source ${n} coarse pitch (−24 to +24 semitones)`,
+      hint: `Source ${n} coarse pitch (−24 to +24 semitones)`,
     },
     {
       key: `s${n}fine`,
@@ -273,7 +273,7 @@ function buildSourceParams(n) {
       section: srcSec,
       group: `s${n}-main`,
       formatValue: formatSigned50,
-      description: `Source ${n} fine pitch (−50 to +50)`,
+      hint: `Source ${n} fine pitch (−50 to +50)`,
     },
     {
       key: `s${n}delay`,
@@ -287,7 +287,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: abendSec,
       group: abendGrp,
-      description: `Source ${n} onset delay (0–100) for flam, layered transient, or slapback effects`,
+      hint: `Source ${n} onset delay (0–100) for flam, layered transient, or slapback effects`,
     },
     {
       key: `s${n}abendsw`,
@@ -305,7 +305,7 @@ function buildSourceParams(n) {
       group: abendGrp,
       onLabel: 'On',
       offLabel: 'Off',
-      description: `Enable Pitch Auto-Bend envelope on Source ${n} (s${42 + idx} bit 1)`,
+      hint: `Enable Pitch Auto-Bend envelope on Source ${n} (s${42 + idx} bit 1)`,
     },
     // DCA (Green)
     {
@@ -320,7 +320,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: dcaSec,
       group: `dca${n}`,
-      description: `DCA ${n} output level (0–100)`,
+      hint: `DCA ${n} output level (0–100)`,
     },
     {
       key: `s${n}attack`,
@@ -334,7 +334,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: dcaSec,
       group: `dca${n}`,
-      description: `DCA ${n} envelope attack time`,
+      hint: `DCA ${n} envelope attack time`,
     },
     {
       key: `s${n}decay`,
@@ -348,7 +348,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: dcaSec,
       group: `dca${n}`,
-      description: `DCA ${n} envelope decay time`,
+      hint: `DCA ${n} envelope decay time`,
     },
     {
       key: `s${n}sustain`,
@@ -362,7 +362,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: dcaSec,
       group: `dca${n}`,
-      description: `DCA ${n} envelope sustain level`,
+      hint: `DCA ${n} envelope sustain level`,
     },
     {
       key: `s${n}release`,
@@ -376,7 +376,7 @@ function buildSourceParams(n) {
       control: 'slider',
       section: dcaSec,
       group: `dca${n}`,
-      description: `DCA ${n} envelope release time`,
+      hint: `DCA ${n} envelope release time`,
     },
     {
       key: `s${n}veldepth`,
@@ -392,7 +392,7 @@ function buildSourceParams(n) {
       section: dcaSec,
       group: `dca${n}`,
       formatValue: formatSigned50,
-      description: `Velocity sensitivity of DCA ${n} level (−50 to +50)`,
+      hint: `Velocity sensitivity of DCA ${n} level (−50 to +50)`,
     },
     // Deep Dive Extras per Source
     {
@@ -413,7 +413,7 @@ function buildSourceParams(n) {
       group: extraGrp,
       onLabel: 'Fixed',
       offLabel: 'Track',
-      description: `Lock Source ${n} to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)`,
+      hint: `Lock Source ${n} to a fixed pitch instead of tracking the keyboard (HW bit 6: 0=Fixed Key, 1=Key Track)`,
     },
     {
       key: `s${n}fix`,
@@ -429,7 +429,7 @@ function buildSourceParams(n) {
       section: extraSec,
       group: extraGrp,
       formatValue: formatFixedKey,
-      description: `Fixed pitch note (C-2 to G7) when Source ${n} Fixed Key is ON`,
+      hint: `Fixed pitch note (C-2 to G7) when Source ${n} Fixed Key is ON`,
     },
     {
       key: `s${n}velcurve`,
@@ -446,7 +446,7 @@ function buildSourceParams(n) {
       section: extraSec,
       group: extraGrp,
       options: VEL_CURVE_LABELS,
-      description: `Source ${n} velocity response curve (1–8)`,
+      hint: `Source ${n} velocity response curve (1–8)`,
     },
     {
       key: `s${n}veldecay`,
@@ -462,13 +462,16 @@ function buildSourceParams(n) {
       section: extraSec,
       group: extraGrp,
       formatValue: formatSigned50,
-      description: `Note-On velocity modulation of DCA ${n} decay time (−50 to +50)`,
+      hint: `Note-On velocity modulation of DCA ${n} decay time (−50 to +50)`,
     },
   ];
 }
 
 function buildFilterParams(f) {
   const idx = f - 1; // 0=F1, 1=F2
+  // Verified on real XD-5 hardware: 10H sub2 ss uses source-pair addressing
+  // (ss=0/1 -> F1 [00H/02H], ss=2/3 -> F2 [04H/06H]) — NOT ss=1 for F2!
+  const subTarget = idx * 2;
   const sec = f === 1 ? 'hero' : 'deep-s34';
   const mainGrp = `dcf${f}-main`;
   const envGrp = `dcf${f}-env`;
@@ -482,11 +485,11 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 35,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       section: sec,
       group: mainGrp,
-      description: `DCF ${f} low-pass filter cutoff frequency (0–100)`,
+      hint: `DCF ${f} low-pass filter cutoff frequency (0–100)`,
     },
     {
       key: `f${f}reso`,
@@ -498,12 +501,12 @@ function buildFilterParams(f) {
       min: 0,
       max: 7,
       paramNo: 36,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       formatValue: (v) => String(Math.round(v) + 1),
       section: sec,
       group: mainGrp,
-      description: `DCF ${f} filter resonance (1–8)`,
+      hint: `DCF ${f} filter resonance (1–8)`,
     },
     {
       key: `f${f}velcut`,
@@ -513,13 +516,13 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 37,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       bipolar: true,
       formatValue: formatSigned50,
       section: sec,
       group: mainGrp,
-      description: `Velocity modulation of DCF ${f} cutoff (−50 to +50)`,
+      hint: `Velocity modulation of DCF ${f} cutoff (−50 to +50)`,
     },
     {
       key: `f${f}envdep`,
@@ -529,13 +532,13 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 38,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       bipolar: true,
       formatValue: formatSigned50,
       section: sec,
       group: mainGrp,
-      description: `DCF ${f} filter envelope depth (−50 to +50)`,
+      hint: `DCF ${f} filter envelope depth (−50 to +50)`,
     },
     {
       key: `f${f}envvel`,
@@ -545,13 +548,13 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 39,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       bipolar: true,
       formatValue: formatSigned50,
       section: sec,
       group: mainGrp,
-      description: `Velocity modulation of DCF ${f} envelope depth (−50 to +50)`,
+      hint: `Velocity modulation of DCF ${f} envelope depth (−50 to +50)`,
     },
     {
       key: `f${f}attack`,
@@ -561,11 +564,11 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 40,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       section: sec,
       group: envGrp,
-      description: `DCF ${f} envelope attack time`,
+      hint: `DCF ${f} envelope attack time`,
     },
     {
       key: `f${f}decay`,
@@ -575,11 +578,11 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 41,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       section: sec,
       group: envGrp,
-      description: `DCF ${f} envelope decay time`,
+      hint: `DCF ${f} envelope decay time`,
     },
     {
       key: `f${f}sustain`,
@@ -589,11 +592,11 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 42,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       section: sec,
       group: envGrp,
-      description: `DCF ${f} envelope sustain level`,
+      hint: `DCF ${f} envelope sustain level`,
     },
     {
       key: `f${f}release`,
@@ -603,11 +606,11 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 43,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       section: sec,
       group: envGrp,
-      description: `DCF ${f} envelope release time`,
+      hint: `DCF ${f} envelope release time`,
     },
     {
       key: `f${f}veldecay`,
@@ -617,13 +620,13 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       paramNo: 44,
-      subTarget: idx,
+      subTarget,
       control: 'slider',
       bipolar: true,
       formatValue: formatSigned50,
       section: sec,
       group: envGrp,
-      description: `Note-On velocity modulation of DCF ${f} envelope decay (−50 to +50)`,
+      hint: `Note-On velocity modulation of DCF ${f} envelope decay (−50 to +50)`,
     },
   ];
 }
@@ -645,7 +648,8 @@ export const PARAMETERS = [
     options: SOURCE_MODES,
     section: 'hero',
     group: 'voice',
-    description: 'One = S1+S2 -> DCF1 (full poly); Twin = S1 -> DCF1, S2 -> DCF2; Double = S1+S2 -> DCF1, S3+S4 -> DCF2',
+    hint: 'Normal:S1+S2→F1 16voice,\nTwin:(S1+S2→F1)+(S3+S4→F2) 8voice,\nDouble:S1+S2+S3+S4→F1→F1 8voice',
+
   },
   {
     key: 'polymode',
@@ -662,7 +666,7 @@ export const PARAMETERS = [
     options: POLY_MODES,
     section: 'hero',
     group: 'voice',
-    description: 'Voice allocation: Poly 1, Poly 2, or Solo (monophonic choke)',
+    hint: 'Voice allocation: Poly 1, Poly 2, or Solo (monophonic choke)',
   },
   {
     key: 'volume',
@@ -676,7 +680,7 @@ export const PARAMETERS = [
     control: 'slider',
     section: 'hero',
     group: 'voice',
-    description: 'Single patch master output volume (0–100)',
+    hint: 'Single patch master output volume (0–100)',
   },
   {
     key: 'ams1s2',
@@ -694,7 +698,7 @@ export const PARAMETERS = [
     offLabel: 'Off',
     section: 'hero',
     group: 'voice',
-    description: 'Ring/Amplitude modulation of Source 2 by Source 1 (great for metallic percussion)',
+    hint: 'Ring/Amplitude modulation of Source 2 by Source 1 (great for metallic percussion)',
   },
   {
     key: 'submix',
@@ -711,7 +715,7 @@ export const PARAMETERS = [
     options: SUBMIX_CHANNELS,
     section: 'hero',
     group: 'voice',
-    description: 'Submix bus A–H (routed to stereo Pan or Individual Outs I1–I6 via Output Patch)',
+    hint: 'Submix bus A–H (routed to stereo Pan or Individual Outs I1–I6 via Output Patch)',
   },
   {
     key: 'outpatch',
@@ -728,7 +732,7 @@ export const PARAMETERS = [
     options: OUTPUT_PATCH_LABELS,
     section: 'hero',
     group: 'voice',
-    description: 'Output Patch 1–16 (defines stereo Pan / Individual Out routing for Submix A–H)',
+    hint: 'Output Patch 1–16 (defines stereo Pan / Individual Out routing for Submix A–H)',
   },
   {
     key: 'ams3s4',
@@ -746,7 +750,7 @@ export const PARAMETERS = [
     offLabel: 'Off',
     section: 'deep-src-extra',
     group: 'extra-common',
-    description: 'Ring/Amplitude modulation of Source 4 by Source 3 (active in Double mode)',
+    hint: 'Ring/Amplitude modulation of Source 4 by Source 3 (active in Twin/Double mode)',
   },
 
   // Pitch Auto-Bend (Amber)
@@ -762,7 +766,7 @@ export const PARAMETERS = [
     control: 'slider',
     section: 'hero',
     group: 'abend-main',
-    description: 'Pitch Auto-Bend sweep duration (0–100) — shapes kick/tom pitch drop',
+    hint: 'Pitch Auto-Bend sweep duration (0–100) — shapes kick/tom pitch drop',
   },
   {
     key: 'abdepth',
@@ -778,7 +782,7 @@ export const PARAMETERS = [
     formatValue: formatSigned50,
     section: 'hero',
     group: 'abend-main',
-    description: 'Pitch Auto-Bend initial offset (−50 to +50; positive starts high and drops into the pitch)',
+    hint: 'Pitch Auto-Bend initial offset (−50 to +50; positive starts high and drops into the pitch)',
   },
   {
     key: 'abvel',
@@ -794,7 +798,7 @@ export const PARAMETERS = [
     formatValue: formatSigned50,
     section: 'hero',
     group: 'abend-main',
-    description: 'Velocity modulation of Pitch Auto-Bend depth (−50 to +50)',
+    hint: 'Velocity modulation of Pitch Auto-Bend depth (−50 to +50)',
   },
 
   // Sources 1..4 & DCAs 1..4
@@ -808,10 +812,31 @@ export const PARAMETERS = [
   ...buildFilterParams(2),
 ];
 
+// Attach canonical wireKey and transport metadata to every Single parameter.
+for (const p of PARAMETERS) {
+  if (p.paramNo === null || p.paramNo === undefined) {
+    p.transport = 'dump-only';
+    p.wireKey = 's14-mute';
+  } else {
+    p.transport = 'param-sysex';
+    p.wireKey = `p:${p.paramNo}:${p.subTarget ?? 0}`;
+  }
+}
+
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
 
+export function formatParamValue(param, val) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return String(val ?? '');
+  if (p.formatValue) return p.formatValue(val);
+  if (p.options) return p.options[val] ?? String(val);
+  return String(val);
+}
+
 // ==================== BYTE-LEVEL ACCESSORS ====================
-export function getParamValue(patch, p) {
+export function getParamValue(patch, param) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return 0;
   const bytes = patch.bytes;
   if (p.hiByte !== undefined) {
     const msb = bytes[p.hiByte] & 0x01;
@@ -825,7 +850,9 @@ export function getParamValue(patch, p) {
   return p.invBool ? (clamped ? 0 : 1) : clamped;
 }
 
-export function setParamValue(patch, p, val) {
+export function setParamValue(patch, param, val) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return null;
   const clamped = Math.max(p.min, Math.min(p.max, Math.round(Number(val) || 0)));
   const prev = getParamValue(patch, p);
   const hwVal = p.invBool ? (clamped ? 0 : 1) : clamped;
@@ -843,7 +870,9 @@ export function setParamValue(patch, p, val) {
   return { value: clamped, changed: clamped !== prev };
 }
 
-export function getRawHwParamValue(patch, p) {
+export function getRawHwParamValue(patch, param) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return 0;
   const uiVal = getParamValue(patch, p);
   return p.invBool ? (uiVal ? 0 : 1) : uiVal;
 }
@@ -920,7 +949,7 @@ export function createInitPatch(template = 'kick') {
   } else if (template === 'snare') {
     patch.name = 'Init Snare';
     writeNameToBytes(bytes, patch.name);
-    set('sourcemode', 1); // Twin (S1->F1, S2->F2)
+    set('sourcemode', 0); // Normal (S1+S2 -> F1)
     set('s1mute', 1);
     set('s2mute', 1);
     set('s3mute', 0);
@@ -933,10 +962,9 @@ export function createInitPatch(template = 'kick') {
     set('s2decay', 38);
     set('s1release', 38);
     set('s2release', 26);
-    set('f1cutoff', 95);
-    set('f2cutoff', 78);
-    set('f2reso', 2);
-    set('f2velcut', 68);
+    set('f1cutoff', 92);
+    set('f1reso', 1);
+    set('f1velcut', 62);
   } else if (template === 'perc') {
     patch.name = 'Init Perc';
     writeNameToBytes(bytes, patch.name);
@@ -966,7 +994,9 @@ export function createInitPatch(template = 'kick') {
 export function clonePatch(src) {
   const bytes = new Uint8Array(RAW_SINGLE_BYTES);
   if (src?.bytes) {
-    bytes.set(src.bytes.slice(0, RAW_SINGLE_BYTES));
+    for (let i = 0; i < RAW_SINGLE_BYTES; i++) {
+      bytes[i] = (src.bytes[i] ?? 0) & 0x7f;
+    }
   }
   const name =
     typeof src?.name === 'string' && src.name.length > 0
@@ -996,6 +1026,26 @@ export function encodeParamSysEx(channel, p, uiVal) {
     data,
     0xf7,
   ]);
+}
+
+/**
+ * Pure patch-explicit canonical encoder for Single parameters.
+ * - Normal params (`param-sysex`): returns 10-byte 10H Parameter Send frame.
+ * - Source mutes (`dump-only`, s14): returns null by default (skipped on param-only push),
+ *   or `[20H D-16 dump, PC 63]` when `allowDumpFallback: true`.
+ */
+export function encodeParamMessages(patch, param, { channel = 1, allowDumpFallback = false } = {}) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p || !patch?.bytes) return null;
+  if (p.transport === 'dump-only' || p.paramNo === null || p.paramNo === undefined) {
+    if (!allowDumpFallback) return null;
+    return [
+      encodePatchSysEx(patch, SCRATCH_SLOT, { channel }),
+      encodeProgramChange(channel, SCRATCH_SLOT),
+    ];
+  }
+  const uiVal = getParamValue(patch, p);
+  return encodeParamSysEx(channel, p, uiVal);
 }
 
 export function encodePatchSysEx(patch, slotIndex = SCRATCH_SLOT, { channel = 1, external = false } = {}) {
@@ -1287,10 +1337,13 @@ export const KIT_COMMON_PARAMETERS = [
     min: 0,
     max: 100,
     paramNo: KIT_PARAM_VOLUME,
+    keyIndex: 0,
     control: 'slider',
     section: 'kit-common',
     group: 'kit-common',
-    description: 'Master output level for this Drum Kit (0–100)',
+    transport: 'param-sysex',
+    wireKey: `k:${KIT_PARAM_VOLUME}:0`,
+    hint: 'Master output level for this Drum Kit (0–100)',
   },
   {
     key: 'kitOutPatch',
@@ -1300,13 +1353,151 @@ export const KIT_COMMON_PARAMETERS = [
     min: 0,
     max: 15,
     paramNo: KIT_PARAM_OUTPATCH,
+    keyIndex: 0,
     control: 'slider',
     options: OUTPUT_PATCH_LABELS,
     section: 'kit-common',
     group: 'kit-common',
-    description: 'Output Patch 1–16 defining Pan / Individual Out (I1–I6) routing for Submix A–H',
+    transport: 'param-sysex',
+    wireKey: `k:${KIT_PARAM_OUTPATCH}:0`,
+    hint: 'Output Patch 1–16 defining Pan / Individual Out (I1–I6) routing for Submix A–H',
   },
 ];
+
+// Canonical per-key field descriptors (verified HW 20H wire order: +0 Single, +1 Submix, +2 Level, +3 Pitch, +4 Tune)
+export const KIT_KEY_FIELD_DEFS = [
+  {
+    field: 'single',
+    label: 'Single Voice',
+    badge: 'P57',
+    paramNo: KIT_PARAM_SINGLE,
+    byteOffset: 0,
+    min: 0,
+    max: 63,
+    bipolar: false,
+    defaultVal: 0,
+    formatValue: (v) => formatSlotIndex(v),
+    hint: 'Single percussion voice (A-1–D-16) assigned to this key',
+  },
+  {
+    field: 'pitch',
+    label: 'Pitch Note',
+    badge: 'P58',
+    paramNo: KIT_PARAM_PITCH,
+    byteOffset: 3,
+    min: 0,
+    max: 115,
+    bipolar: false,
+    defaultVal: 60,
+    formatValue: (v) => `${formatFixedKey(v)} (${v})`,
+    hint: 'Playback pitch note (C-2–G7) triggered for this key',
+  },
+  {
+    field: 'tune',
+    label: 'Fine Tune',
+    badge: 'P59',
+    paramNo: KIT_PARAM_TUNE,
+    byteOffset: 4,
+    min: 0,
+    max: 100,
+    bipolar: true,
+    defaultVal: 50,
+    formatValue: formatSigned50,
+    hint: 'Fine tuning offset (−50 to +50) for this key',
+  },
+  {
+    field: 'level',
+    label: 'Key Level',
+    badge: 'P60',
+    paramNo: KIT_PARAM_LEVEL,
+    byteOffset: 2,
+    min: 0,
+    max: 100,
+    bipolar: false,
+    defaultVal: 95,
+    formatValue: (v) => (v === 0 ? '0 (Muted)' : String(v)),
+    hint: 'Output level (0 = muted/silent, 1–100 = active) for this key',
+  },
+  {
+    field: 'submix',
+    label: 'Submix Bus',
+    badge: 'P61',
+    paramNo: KIT_PARAM_SUBMIX,
+    byteOffset: 1,
+    min: 0,
+    max: 7,
+    bipolar: false,
+    defaultVal: 0,
+    formatValue: (v) => `Submix ${SUBMIX_CHANNELS[v] || 'A'}`,
+    hint: 'Submix bus A–H (routed to Stereo Pan or Individual Outs I1–I6 via Output Patch)',
+  },
+];
+
+export function kitKeyParamId(keyIndex, field) {
+  return `k${keyIndex}_${field}`;
+}
+
+// Complete canonical Kit parameter schema: 2 common + 88 keys x 5 fields = 442 parameters
+export const KIT_PARAMETERS = [
+  ...KIT_COMMON_PARAMETERS,
+  ...Array.from({ length: KIT_KEYS }, (_, keyIndex) => {
+    const note = formatKitKeyNote(keyIndex);
+    const base = 12 + keyIndex * 5;
+    return KIT_KEY_FIELD_DEFS.map((def) => ({
+      key: kitKeyParamId(keyIndex, def.field),
+      name: `${note} ${def.label}`,
+      shortName: `${note} ${def.label}`,
+      byte: base + def.byteOffset,
+      min: def.min,
+      max: def.max,
+      paramNo: def.paramNo,
+      keyIndex,
+      field: def.field,
+      customUi: true,
+      transport: 'param-sysex',
+      wireKey: `k:${def.paramNo}:${keyIndex}`,
+      formatValue: def.formatValue,
+      hint: def.hint,
+    }));
+  }).flat(),
+];
+
+export const KIT_PARAM_BY_KEY = new Map(KIT_PARAMETERS.map((p) => [p.key, p]));
+
+export function getKitParamValue(kit, param) {
+  const p = typeof param === 'string' ? KIT_PARAM_BY_KEY.get(param) : param;
+  if (!p || !kit?.bytes) return 0;
+  const raw = kit.bytes[p.byte] & 0x7f;
+  return Math.max(p.min, Math.min(p.max, raw));
+}
+
+export function setKitParamValue(kit, param, rawVal) {
+  const p = typeof param === 'string' ? KIT_PARAM_BY_KEY.get(param) : param;
+  if (!p || !kit?.bytes) return { value: 0, changed: false };
+  const value = Math.max(p.min, Math.min(p.max, Math.round(Number(rawVal) || 0)));
+  const prev = getKitParamValue(kit, p);
+  kit.bytes[p.byte] = value;
+  kit.bytes[RAW_KIT_BYTES - 1] = computeKitChecksum(kit.bytes);
+  return { value, changed: prev !== value };
+}
+
+export function formatKitParamValue(param, val) {
+  const p = typeof param === 'string' ? KIT_PARAM_BY_KEY.get(param) : param;
+  if (!p) return String(val ?? '');
+  if (p.formatValue) return p.formatValue(val);
+  if (p.options) return p.options[val] ?? String(val);
+  return String(val);
+}
+
+/**
+ * Pure patch-explicit canonical encoder for all 442 Kit parameters (P55–P61).
+ */
+export function encodeKitParamMessages(kit, param, { channel = 1 } = {}) {
+  const p = typeof param === 'string' ? KIT_PARAM_BY_KEY.get(param) : param;
+  if (!p || !kit?.bytes) return null;
+  const val = getKitParamValue(kit, p);
+  return encodeKitParamSysEx(channel, p.paramNo, p.keyIndex ?? 0, val);
+}
 
 export function createInitKit(template = 'std') {
   const bytes = new Uint8Array(RAW_KIT_BYTES);
@@ -1369,7 +1560,9 @@ export function createInitKit(template = 'std') {
 export function cloneKit(src) {
   const bytes = new Uint8Array(RAW_KIT_BYTES);
   if (src?.bytes) {
-    bytes.set(src.bytes.slice(0, RAW_KIT_BYTES));
+    for (let i = 0; i < RAW_KIT_BYTES; i++) {
+      bytes[i] = (src.bytes[i] ?? 0) & 0x7f;
+    }
   }
   const name =
     typeof src?.name === 'string' && src.name.length > 0

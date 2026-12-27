@@ -254,22 +254,10 @@ export function createUnsavedGuards(promptUnsaved, config) {
     return choice === 'discard';
   }
 
-  async function confirmDeleteArchive(archiveName) {
-    const choice = await promptUnsaved({
-      title: 'Delete Archived Group',
-      message: `Delete archived group "${archiveName}" from local browser storage?`,
-      primaryLabel: null,
-      secondaryLabel: null,
-      discardLabel: 'Delete Archive',
-    });
-    return choice === 'discard';
-  }
-
   return {
     guardUnsavedChanges,
     guardUnsavedGroup,
     beforeSave,
     confirmClearSlot,
-    confirmDeleteArchive,
   };
 }

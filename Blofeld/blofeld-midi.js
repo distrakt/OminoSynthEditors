@@ -200,7 +200,47 @@ export function formatArpStepTiming(v) {
   return d === 0 ? '0' : `${d > 0 ? '+' : ''}${d}`;
 }
 
-export const PARAMETERS = [
+export function formatParamValue(param, val, patch = null) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return String(val);
+  if (def.key === 'lfo1speed') return formatLfoSpeed(val, patch ? getParamValue(patch, 'lfo1clocked') : 0);
+  if (def.key === 'lfo2speed') return formatLfoSpeed(val, patch ? getParamValue(patch, 'lfo2clocked') : 0);
+  if (def.key === 'lfo3speed') return formatLfoSpeed(val, patch ? getParamValue(patch, 'lfo3clocked') : 0);
+  if (def.key === 'osc1shape') return formatWavetable(val, patch ? getParamValue(patch, 'osc1samplebank') : 0);
+  if (def.key === 'osc2shape') return formatWavetable(val, patch ? getParamValue(patch, 'osc2samplebank') : 0);
+  if (def.key === 'filter1drive') {
+    const curve = patch ? (DRIVE_CURVES[getParamValue(patch, 'filter1drivecurve')] || '') : '';
+    return val > 0 && curve ? `${val} · ${curve}` : String(val);
+  }
+  if (def.key === 'filter2drive') {
+    const curve = patch ? (DRIVE_CURVES[getParamValue(patch, 'filter2drivecurve')] || '') : '';
+    return val > 0 && curve ? `${val} · ${curve}` : String(val);
+  }
+  if (def.formatValue) return def.formatValue(val);
+  if (def.options) return def.options[val] ?? String(val);
+  return String(val);
+}
+
+export const MOD_MATRIX_SLOTS = 16;
+export const MODIFIER_COUNT = 4;
+export const ARP_STEP_COUNT = 16;
+
+export function modSlotParamKey(slotIndex, field) {
+  const suffix = field === 'source' ? 'src' : field === 'destination' ? 'dst' : 'amt';
+  return `mm${slotIndex + 1}_${suffix}`;
+}
+
+export function modifierParamKey(modIndex, field) {
+  const suffix =
+    field === 'sourceA' ? 'srcA' : field === 'sourceB' ? 'srcB' : field === 'operation' ? 'op' : 'const';
+  return `modf${modIndex + 1}_${suffix}`;
+}
+
+export function arpStepParamKey(stepIndex, field) {
+  return `arp${stepIndex + 1}_${field}`;
+}
+
+const DIRECT_PARAMETERS = [
   // ---- OSC 1 (ctrl-osc1, 4 controls) ----
   {
     key: 'osc1shape', byte: 8, name: 'Osc 1 Shape / Wavetable', shortName: 'Wave / WT',
@@ -1306,6 +1346,121 @@ export const PARAMETERS = [
   },
 ];
 
+// Modifiers (4 slots x 4 fields = 16 params, bytes 245..260)
+const MODIFIER_PARAMETERS = [];
+for (let i = 0; i < MODIFIER_COUNT; i++) {
+  const base = 245 + i * 4;
+  MODIFIER_PARAMETERS.push(
+    {
+      key: modifierParamKey(i, 'sourceA'), byte: base, name: `Modifier ${i + 1} Source A`, shortName: `M${i + 1} Src A`,
+      control: 'select', min: 0, max: 30, defaultVal: 0, options: MOD_SOURCES,
+      customUi: true, skipInitDefault: true, modifierIdx: i, modifierField: 'sourceA',
+      transport: 'param-sysex', wireKey: `b:${base}`,
+    },
+    {
+      key: modifierParamKey(i, 'sourceB'), byte: base + 1, name: `Modifier ${i + 1} Source B`, shortName: `M${i + 1} Src B`,
+      control: 'select', min: 0, max: 30, defaultVal: 0, options: MODIFIER_B_SOURCES,
+      customUi: true, skipInitDefault: true, modifierIdx: i, modifierField: 'sourceB',
+      transport: 'param-sysex', wireKey: `b:${base + 1}`,
+    },
+    {
+      key: modifierParamKey(i, 'operation'), byte: base + 2, name: `Modifier ${i + 1} Operator`, shortName: `M${i + 1} Op`,
+      control: 'select', min: 0, max: 7, defaultVal: 0, options: MODIFIER_OPERATORS,
+      customUi: true, skipInitDefault: true, modifierIdx: i, modifierField: 'operation',
+      transport: 'param-sysex', wireKey: `b:${base + 2}`,
+    },
+    {
+      key: modifierParamKey(i, 'constant'), byte: base + 3, name: `Modifier ${i + 1} Constant`, shortName: `M${i + 1} Const`,
+      control: 'slider', min: 0, max: 127, defaultVal: 64, bipolar: true, formatValue: formatSigned64,
+      customUi: true, skipInitDefault: true, modifierIdx: i, modifierField: 'constant',
+      transport: 'param-sysex', wireKey: `b:${base + 3}`,
+    }
+  );
+}
+
+// Mod Matrix (16 slots x 3 fields = 48 params, bytes 261..308)
+const MOD_MATRIX_PARAMETERS = [];
+for (let i = 0; i < MOD_MATRIX_SLOTS; i++) {
+  const base = 261 + i * 3;
+  MOD_MATRIX_PARAMETERS.push(
+    {
+      key: modSlotParamKey(i, 'source'), byte: base, name: `Mod ${i + 1} Source`, shortName: `Mod ${i + 1} Src`,
+      control: 'select', min: 0, max: 30, defaultVal: 0, options: MOD_SOURCES,
+      customUi: true, skipInitDefault: true, modSlot: i, modField: 'source',
+      transport: 'param-sysex', wireKey: `b:${base}`,
+    },
+    {
+      key: modSlotParamKey(i, 'destination'), byte: base + 1, name: `Mod ${i + 1} Destination`, shortName: `Mod ${i + 1} Dst`,
+      control: 'select', min: 0, max: 55, defaultVal: 0, options: MOD_DESTINATIONS,
+      customUi: true, skipInitDefault: true, modSlot: i, modField: 'destination',
+      transport: 'param-sysex', wireKey: `b:${base + 1}`,
+    },
+    {
+      key: modSlotParamKey(i, 'amount'), byte: base + 2, name: `Mod ${i + 1} Amount`, shortName: `Mod ${i + 1} Amt`,
+      control: 'slider', min: 0, max: 127, defaultVal: 64, bipolar: true, formatValue: formatSigned64,
+      customUi: true, skipInitDefault: true, modSlot: i, modField: 'amount',
+      transport: 'param-sysex', wireKey: `b:${base + 2}`,
+    }
+  );
+}
+
+// Arpeggiator 16-Step User Pattern (80 packed bitfield params across 32 bytes 327..358)
+const ARP_STEP_PARAMETERS = [];
+for (let i = 0; i < ARP_STEP_COUNT; i++) {
+  const b1 = 327 + i;
+  const b2 = 343 + i;
+  ARP_STEP_PARAMETERS.push(
+    {
+      key: arpStepParamKey(i, 'step'), byte: b1, mask: 0x07, shift: 4,
+      name: `Arp Step ${i + 1} Type`, shortName: `Arp ${i + 1} Step`,
+      control: 'select', min: 0, max: 7, defaultVal: 0, options: ARP_STEP_TYPES,
+      customUi: true, skipInitDefault: true, arpStep: i, arpField: 'step',
+      transport: 'param-sysex', wireKey: `b:${b1}`,
+    },
+    {
+      key: arpStepParamKey(i, 'glide'), byte: b1, mask: 0x01, shift: 3,
+      name: `Arp Step ${i + 1} Glide`, shortName: `Arp ${i + 1} Glide`,
+      control: 'toggle', min: 0, max: 1, defaultVal: 0, options: ['Off', 'On'],
+      customUi: true, skipInitDefault: true, arpStep: i, arpField: 'glide',
+      transport: 'param-sysex', wireKey: `b:${b1}`,
+    },
+    {
+      key: arpStepParamKey(i, 'accent'), byte: b1, mask: 0x07, shift: 0,
+      name: `Arp Step ${i + 1} Accent`, shortName: `Arp ${i + 1} Accent`,
+      control: 'select', min: 0, max: 7, defaultVal: 4, formatValue: formatArpAccent,
+      customUi: true, skipInitDefault: true, arpStep: i, arpField: 'accent',
+      transport: 'param-sysex', wireKey: `b:${b1}`,
+    },
+    {
+      key: arpStepParamKey(i, 'length'), byte: b2, mask: 0x07, shift: 4,
+      name: `Arp Step ${i + 1} Length`, shortName: `Arp ${i + 1} Len`,
+      control: 'select', min: 0, max: 7, defaultVal: 4, formatValue: formatArpStepLength,
+      customUi: true, skipInitDefault: true, arpStep: i, arpField: 'length',
+      transport: 'param-sysex', wireKey: `b:${b2}`,
+    },
+    {
+      key: arpStepParamKey(i, 'timing'), byte: b2, mask: 0x07, shift: 0,
+      name: `Arp Step ${i + 1} Timing`, shortName: `Arp ${i + 1} Time`,
+      control: 'select', min: 0, max: 7, defaultVal: 4, formatValue: formatArpStepTiming,
+      customUi: true, skipInitDefault: true, arpStep: i, arpField: 'timing',
+      transport: 'param-sysex', wireKey: `b:${b2}`,
+    }
+  );
+}
+
+// All 352 canonical Blofeld parameters (208 direct + 16 Modifiers + 48 Mod Matrix + 80 Arp Step bitfields)
+// Deduplicating by wireKey ('b:' + byte) yields 283 unique SNDP bytes with FX Types before FX sub-params.
+export const PARAMETERS = [
+  ...DIRECT_PARAMETERS.map((p) => ({
+    ...p,
+    transport: 'param-sysex',
+    wireKey: `b:${p.byte}`,
+  })),
+  ...MODIFIER_PARAMETERS,
+  ...MOD_MATRIX_PARAMETERS,
+  ...ARP_STEP_PARAMETERS,
+];
+
 export const FX_SUB_PARAMS = PARAMETERS.filter((p) => p.fxSlot);
 
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
@@ -1353,153 +1508,110 @@ export function readNameFromBytes(bytes) {
 }
 
 export function getParamValue(patch, param) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return 0;
   const bytes = patch?.bytes;
-  if (!bytes) return param.defaultVal;
-  const raw = bytes[param.byte] ?? 0;
-  if (param.special === 'octave') {
+  if (!bytes) return def.defaultVal;
+  const raw = bytes[def.byte] ?? 0;
+  if (def.mask !== undefined) {
+    const shift = def.shift ?? 0;
+    return clampParam(def, (raw >> shift) & def.mask);
+  }
+  if (def.special === 'octave') {
     return Math.max(0, Math.min(8, Math.round((raw - 16) / 12)));
   }
-  if (param.special === 'alloc') {
+  if (def.special === 'alloc') {
     return raw & 0x01;
   }
-  if (param.special === 'unisono') {
+  if (def.special === 'unisono') {
     return Math.max(0, Math.min(5, (raw >> 4) & 0x07));
   }
-  if (param.special === 'clkLen') {
+  if (def.special === 'clkLen') {
     return raw > 29 ? 0 : raw;
   }
-  if (param.special === 'invBool') {
+  if (def.special === 'invBool') {
     return raw ? 0 : 1;
   }
-  if (param.special === 'envMode') {
+  if (def.special === 'envMode') {
     return Math.max(0, Math.min(4, raw & 0x07));
   }
-  if (param.special === 'envTrig') {
+  if (def.special === 'envTrig') {
     return (raw >> 5) & 0x01;
   }
-  return clampParam(param, raw);
+  return clampParam(def, raw);
 }
 
 export function setParamValue(patch, param, val) {
-  if (!patch?.bytes) return 0;
-  const clamped = clampParam(param, val);
-  if (param.special === 'octave') {
-    patch.bytes[param.byte] = (16 + clamped * 12) & 0x7f;
-  } else if (param.special === 'alloc') {
-    const cur = patch.bytes[param.byte] ?? 0;
-    patch.bytes[param.byte] = (cur & 0x70) | (clamped & 0x01);
-  } else if (param.special === 'unisono') {
-    const cur = patch.bytes[param.byte] ?? 0;
-    patch.bytes[param.byte] = ((clamped & 0x07) << 4) | (cur & 0x01);
-  } else if (param.special === 'invBool') {
-    patch.bytes[param.byte] = clamped ? 0 : 1;
-  } else if (param.special === 'envMode') {
-    const cur = patch.bytes[param.byte] ?? 0;
-    patch.bytes[param.byte] = (cur & 0x20) | (clamped & 0x07);
-  } else if (param.special === 'envTrig') {
-    const cur = patch.bytes[param.byte] ?? 0;
-    patch.bytes[param.byte] = ((clamped & 0x01) << 5) | (cur & 0x07);
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def || !patch?.bytes) return 0;
+  const clamped = clampParam(def, val);
+  if (def.mask !== undefined) {
+    const shift = def.shift ?? 0;
+    const cur = patch.bytes[def.byte] ?? 0;
+    patch.bytes[def.byte] = ((cur & ~(def.mask << shift)) | ((clamped & def.mask) << shift)) & 0x7f;
+  } else if (def.special === 'octave') {
+    patch.bytes[def.byte] = (16 + clamped * 12) & 0x7f;
+  } else if (def.special === 'alloc') {
+    const cur = patch.bytes[def.byte] ?? 0;
+    patch.bytes[def.byte] = (cur & 0x70) | (clamped & 0x01);
+  } else if (def.special === 'unisono') {
+    const cur = patch.bytes[def.byte] ?? 0;
+    patch.bytes[def.byte] = ((clamped & 0x07) << 4) | (cur & 0x01);
+  } else if (def.special === 'invBool') {
+    patch.bytes[def.byte] = clamped ? 0 : 1;
+  } else if (def.special === 'envMode') {
+    const cur = patch.bytes[def.byte] ?? 0;
+    patch.bytes[def.byte] = (cur & 0x20) | (clamped & 0x07);
+  } else if (def.special === 'envTrig') {
+    const cur = patch.bytes[def.byte] ?? 0;
+    patch.bytes[def.byte] = ((clamped & 0x01) << 5) | (cur & 0x07);
   } else {
-    patch.bytes[param.byte] = clamped & 0x7f;
+    patch.bytes[def.byte] = clamped & 0x7f;
   }
   return clamped;
 }
 
-// ---- Mod Matrix (16 slots, bytes 261..308) ----
-export const MOD_MATRIX_SLOTS = 16;
+// Legacy compatibility wrappers delegating to generic getParamValue / setParamValue
 export function getModSlot(patch, slotIndex) {
-  const base = 261 + slotIndex * 3;
-  const b = patch?.bytes || [];
   return {
-    source: Math.min(30, b[base] ?? 0),
-    destination: Math.min(55, b[base + 1] ?? 0),
-    amount: Math.min(127, b[base + 2] ?? 64),
+    source: getParamValue(patch, modSlotParamKey(slotIndex, 'source')),
+    destination: getParamValue(patch, modSlotParamKey(slotIndex, 'destination')),
+    amount: getParamValue(patch, modSlotParamKey(slotIndex, 'amount')),
   };
 }
 export function setModSlotField(patch, slotIndex, field, value) {
-  const base = 261 + slotIndex * 3;
-  if (field === 'source') {
-    const v = Math.max(0, Math.min(30, Math.round(Number(value) || 0)));
-    patch.bytes[base] = v;
-    return { byteIndex: base, value: v };
-  }
-  if (field === 'destination') {
-    const v = Math.max(0, Math.min(55, Math.round(Number(value) || 0)));
-    patch.bytes[base + 1] = v;
-    return { byteIndex: base + 1, value: v };
-  }
-  const v = Math.max(0, Math.min(127, Math.round(Number(value) || 64)));
-  patch.bytes[base + 2] = v;
-  return { byteIndex: base + 2, value: v };
+  const def = PARAM_BY_KEY.get(modSlotParamKey(slotIndex, field));
+  const v = setParamValue(patch, def, value);
+  return { byteIndex: def.byte, value: v };
 }
 
-// ---- Modifiers (4 slots, bytes 245..260) ----
-export const MODIFIER_COUNT = 4;
 export function getModifier(patch, modIndex) {
-  const base = 245 + modIndex * 4;
-  const b = patch?.bytes || [];
   return {
-    sourceA: Math.min(30, b[base] ?? 0),
-    sourceB: Math.min(30, b[base + 1] ?? 0),
-    operation: Math.min(7, b[base + 2] ?? 0),
-    constant: Math.min(127, b[base + 3] ?? 64),
+    sourceA: getParamValue(patch, modifierParamKey(modIndex, 'sourceA')),
+    sourceB: getParamValue(patch, modifierParamKey(modIndex, 'sourceB')),
+    operation: getParamValue(patch, modifierParamKey(modIndex, 'operation')),
+    constant: getParamValue(patch, modifierParamKey(modIndex, 'constant')),
   };
 }
 export function setModifierField(patch, modIndex, field, value) {
-  const base = 245 + modIndex * 4;
-  if (field === 'sourceA') {
-    const v = Math.max(0, Math.min(30, Math.round(Number(value) || 0)));
-    patch.bytes[base] = v;
-    return { byteIndex: base, value: v };
-  }
-  if (field === 'sourceB') {
-    const v = Math.max(0, Math.min(30, Math.round(Number(value) || 0)));
-    patch.bytes[base + 1] = v;
-    return { byteIndex: base + 1, value: v };
-  }
-  if (field === 'operation') {
-    const v = Math.max(0, Math.min(7, Math.round(Number(value) || 0)));
-    patch.bytes[base + 2] = v;
-    return { byteIndex: base + 2, value: v };
-  }
-  const v = Math.max(0, Math.min(127, Math.round(Number(value) || 64)));
-  patch.bytes[base + 3] = v;
-  return { byteIndex: base + 3, value: v };
+  const def = PARAM_BY_KEY.get(modifierParamKey(modIndex, field));
+  const v = setParamValue(patch, def, value);
+  return { byteIndex: def.byte, value: v };
 }
 
-// ---- Arpeggiator 16-Step User Pattern (bytes 327..342 & 343..358) ----
-export const ARP_STEP_COUNT = 16;
 export function getArpStep(patch, stepIndex) {
-  const b = patch?.bytes || [];
-  const b1 = b[327 + stepIndex] ?? 4;
-  const b2 = b[343 + stepIndex] ?? 68;
   return {
-    step: (b1 >> 4) & 0x07,
-    glide: (b1 >> 3) & 0x01,
-    accent: b1 & 0x07,
-    length: (b2 >> 4) & 0x07,
-    timing: b2 & 0x07,
+    step: getParamValue(patch, arpStepParamKey(stepIndex, 'step')),
+    glide: getParamValue(patch, arpStepParamKey(stepIndex, 'glide')),
+    accent: getParamValue(patch, arpStepParamKey(stepIndex, 'accent')),
+    length: getParamValue(patch, arpStepParamKey(stepIndex, 'length')),
+    timing: getParamValue(patch, arpStepParamKey(stepIndex, 'timing')),
   };
 }
 export function setArpStepField(patch, stepIndex, field, value) {
-  const cur = getArpStep(patch, stepIndex);
-  const v = Math.round(Number(value) || 0);
-  if (field === 'step' || field === 'glide' || field === 'accent') {
-    const next = {
-      ...cur,
-      [field]: field === 'glide' ? (v ? 1 : 0) : Math.max(0, Math.min(7, v)),
-    };
-    const byteIndex = 327 + stepIndex;
-    patch.bytes[byteIndex] = ((next.step & 0x07) << 4) | ((next.glide & 0x01) << 3) | (next.accent & 0x07);
-    return { byteIndex, value: next[field] };
-  }
-  const next = {
-    ...cur,
-    [field]: Math.max(0, Math.min(7, v)),
-  };
-  const byteIndex = 343 + stepIndex;
-  patch.bytes[byteIndex] = ((next.length & 0x07) << 4) | (next.timing & 0x07);
-  return { byteIndex, value: next[field] };
+  const def = PARAM_BY_KEY.get(arpStepParamKey(stepIndex, field));
+  const v = setParamValue(patch, def, value);
+  return { byteIndex: def.byte, value: v };
 }
 
 const FACTORY_INIT_BYTES = [
@@ -1625,7 +1737,17 @@ export function encodeByteSysEx(patch, byteIndex, devId = BROADCAST_DEV_ID) {
 }
 
 export function encodeParamSysEx(patch, param, devId = BROADCAST_DEV_ID) {
-  return encodeByteSysEx(patch, param.byte, devId);
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def || !patch?.bytes) return null;
+  return encodeByteSysEx(patch, def.byte, devId);
+}
+
+/**
+ * Pure patch-explicit parameter encoder for any canonical parameter in PARAMETERS
+ * (10-byte Waldorf SNDP frame for the parameter's backing byte).
+ */
+export function encodeParamMessages(patch, param, { devId = BROADCAST_DEV_ID } = {}) {
+  return encodeParamSysEx(patch, param, devId);
 }
 
 export function decodeParamSysEx(bytes) {

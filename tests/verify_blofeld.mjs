@@ -15,6 +15,7 @@ import {
   setArpStepField,
   encodeByteSysEx,
   encodeParamSysEx,
+  encodeParamMessages,
   decodeParamSysEx,
   encodePatchSysEx,
   decodePatchSysEx,
@@ -45,9 +46,12 @@ const appSrc = read(`${root}/Blofeld/app.js`);
 checkModuleSyntax(appSrc);
 
 // 2. Check parameter definitions & unique keys
-assert(PARAMETERS.length === 208, `Expected 208 parameters, got ${PARAMETERS.length}`);
+assert(PARAMETERS.length === 352, `Expected 352 canonical parameters (208 direct + 16 Modifiers + 48 Mod Matrix + 80 Arp steps), got ${PARAMETERS.length}`);
+assert(PARAMETERS.filter((p) => !p.customUi).length === 208, 'Expected 208 direct UI parameters');
 const keys = new Set(PARAMETERS.map((p) => p.key));
 assert(keys.size === PARAMETERS.length, 'Duplicate parameter key');
+const uniqueWireKeys = new Set(PARAMETERS.map((p) => p.wireKey));
+assert(uniqueWireKeys.size === 283, `Expected 283 unique SNDP wire units, got ${uniqueWireKeys.size}`);
 
 // 2b. Check factory Init neutral/FX hidden defaults on createInitPatch('saw')
 const sawInit = createInitPatch('saw');
@@ -97,6 +101,9 @@ const st4 = getArpStep(sawInit, 4);
 assert(st4.step === 6 && st4.glide === 1 && st4.accent === 7 && st4.length === 0 && st4.timing === 5, 'Arp step 4 round-trip failed');
 assert(formatLfoSpeed(112, 1) === 'CLK 1/8', `Expected CLK 1/8 for speed 112, got ${formatLfoSpeed(112, 1)}`);
 assert(encodeByteSysEx(sawInit, 261).length === 10, 'encodeByteSysEx length mismatch');
+const arpMsg = encodeParamMessages(sawInit, 'arp5_step');
+assert(arpMsg.length === 10 && arpMsg[4] === 0x20 && arpMsg[6] === ((331 >> 7) & 0x7f) && arpMsg[7] === (331 & 0x7f) && arpMsg[8] === sawInit.bytes[331],
+  'Canonical encodeParamMessages arp5_step invalid');
 
 // 3. Verify 392-byte SNDD round-trip, checksum, special packing & lossless untouched bytes
 for (const tpl of ['saw', 'wavetable', 'pad']) {

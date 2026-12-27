@@ -13,7 +13,7 @@
  */
 
 import { createKeyboardController } from './kbd-play.js';
-import { renderEnvelopeSvg, createMidiLogger } from './ui-helpers.js';
+import { renderEnvelopeSvg, createMidiLogger, renderStatusPills } from './ui-helpers.js';
 import { createUnsavedDialog, createUnsavedGuards } from './dialogs.js';
 import { createWebMidiHost } from './webmidi-host.js';
 import { createParamControls } from './param-controls.js';
@@ -47,27 +47,111 @@ export function createEditorEngine(driver, hostCtx = null) {
 
   const {
     meta,
-    bankStore,
-    addressing,
-    patch: patchApi,
-    params: paramsApi,
+    bankStore: rawBankStore,
+    memory = null,
+    addressing: rawAddressing,
+    patch: rawPatch,
+    params: rawParams,
     envelopes = [],
     initTemplates = [],
     randomize = null,
     oneOscMode = null,
     midi: midiApi,
-    dialogs: dialogsApi,
+    dialogs: rawDialogs,
     ui: uiApi = {},
   } = driver;
 
-  const storeMod = bankStore.module;
+  const addressing = memory
+    ? { ...memory.addressing, ...(rawAddressing || {}) }
+    : rawAddressing;
+  const dialogsApi = memory
+    ? { ...memory.dialogs, ...(rawDialogs || {}) }
+    : rawDialogs;
+
   const supportsRanges = meta.supportsRanges !== false;
   const supportsStoreToRange =
     meta.supportsStoreToRange !== undefined ? Boolean(meta.supportsStoreToRange) : supportsRanges;
   const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
+  const supportsParamResend = Boolean(midiApi.encodeParamMessages);
+  const hasEditBufFetch = Boolean(midiApi.requestEditBufferFetch || midiApi.requestEditBuffer);
   const defaultChannel = meta.defaultChannel ?? 1;
   const persistDebounceMs = meta.persistScratchDebounceMs ?? 0;
   const editThrottleMs = midiApi.editThrottleMs ?? 25;
+  const paramPushDelayMs = midiApi.paramPushDelayMs ?? 2;
+
+  const storeMod = rawBankStore.module;
+  const bankStore = {
+    getSlotKeys: (bank) => {
+      const count =
+        typeof storeMod.getGroupSlotCount === 'function'
+          ? storeMod.getGroupSlotCount(bank?.groupId ?? 0)
+          : (bank?.slots?.length ?? 0);
+      return Array.from({ length: count }, (_, i) => i);
+    },
+    getSlot: (bank, idx) => bank?.slots?.[idx],
+    setSlot: (bank, idx, slot) => {
+      bank.slots[idx] = slot;
+    },
+    makeBlankSlot: () => storeMod.createEmptySlot(null),
+    getSlotPatch: (slot) => slot?.patch,
+    setSlotPatch: (slot, p) => {
+      slot.patch = p;
+    },
+    getSyxExportInfo: (bank, bytes) => {
+      const base = storeMod.sanitizeFilename(
+        (bank?.name || meta.defaultGroupLabel || meta.filePrefix || 'group').replace(/\.json$/i, '')
+      );
+      const rangeInfo = addressing.getRangeInfo(bank);
+      const suffix = supportsRanges && rangeInfo?.shortLabel ? `-${rangeInfo.shortLabel}` : '';
+      const filename = `${base}${suffix}.syx`;
+      return {
+        filename,
+        statusMessage: `Exported ${meta.synthName} SysEx group (${bytes.length} bytes) -> ${filename}`,
+      };
+    },
+    ...rawBankStore,
+  };
+
+  const paramGetId = rawParams.getId || ((p) => p.key);
+  const paramById = new Map(rawParams.list.map((p) => [paramGetId(p), p]));
+  const paramsApi = {
+    getId: paramGetId,
+    getDomId: (_p, id) => `param-${id}`,
+    getContainer: (p) =>
+      p.container
+        ? document.getElementById(p.container)
+        : document.querySelector(`[data-section="${p.section}"][data-group="${p.group}"]`),
+    getDefaultValue: (p, defPatch) => paramsApi.getValue(defPatch, paramGetId(p)),
+    ...rawParams,
+  };
+
+  const patchApi = {
+    getName: (p) => p?.name || '',
+    isModified: (patch, cleanPatch) => {
+      if ((patchApi.getName(patch) || '') !== (patchApi.getName(cleanPatch) || '')) return true;
+      if (patch?.bytes && cleanPatch?.bytes && patch.bytes.length === cleanPatch.bytes.length) {
+        const len = patchApi.compareBytesLength ?? patch.bytes.length;
+        for (let i = 0; i < len; i++) {
+          if (patch.bytes[i] !== cleanPatch.bytes[i]) return true;
+        }
+        return false;
+      }
+      return diffPatches(patch, cleanPatch, { skipDumpOnly: false }).units.length > 0;
+    },
+    onSingleSyxImported: (decoded, fileName) => {
+      const p = patchApi.clone(decoded.patch);
+      const name = patchApi.getName(p);
+      return {
+        patch: p,
+        origin: addressing.makeNonRamOrigin(
+          'file',
+          `${fileName.slice(0, 22)}${name ? ' · ' + name : ''}`
+        ),
+        statusMsg: `Imported "${name || fileName}" into Scratch`,
+      };
+    },
+    ...rawPatch,
+  };
 
   // ==================== APPLICATION STATE ====================
   const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
@@ -90,12 +174,11 @@ export function createEditorEngine(driver, hostCtx = null) {
     bankFetchResolver: null,
     bankTransferActive: false,
     bankTransferCancel: false,
+    paramPushActive: false,
 
     // Disconnected Scratch Buffer (never overwrites stored slots until Save/Store)
     patch: patchApi.createDefault(),
     cleanPatch: patchApi.createDefault(),
-    patchName: '',
-    cleanPatchName: '',
     origin: addressing.makeNonRamOrigin('init', 'Init'),
     scratchDirty: false,
     comparingOriginal: false,
@@ -117,6 +200,8 @@ export function createEditorEngine(driver, hostCtx = null) {
   const midiLedTimers = { kbd: null, in: null, out: null };
   let persistTimer = null;
   let followLedTimer = null;
+  let paramPushToken = 0;
+  let resendAltHeld = false;
 
   // ==================== DOM REFERENCES ====================
   const nameInputId = meta.nameInputId || pid('patch-name-input');
@@ -214,7 +299,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     fetchDialog: byId('fetch-dialog'),
     btnFetchClose: byId('btn-fetch-close'),
     btnFetchSelectOnly: byId('btn-fetch-select-only'),
-    btnFetchEditBuf: midiApi.requestEditBufferFetch ? byId('btn-fetch-editbuf') : null,
+    btnFetchEditBuf: hasEditBufFetch ? byId('btn-fetch-editbuf') : null,
     btnFetchConfirm: byId('btn-fetch-confirm'),
 
     unsavedDialog: byId('unsaved-dialog'),
@@ -290,17 +375,12 @@ export function createEditorEngine(driver, hostCtx = null) {
   }
 
   function persistScratchNow() {
-    const payload = {
+    storeMod.saveScratchState({
       patch: state.patch,
       cleanPatch: state.cleanPatch,
       origin: state.origin,
       dirty: state.scratchDirty,
-    };
-    if (patchApi.separateName) {
-      payload.patchName = state.patchName;
-      payload.cleanPatchName = state.cleanPatchName;
-    }
-    storeMod.saveScratchState(payload);
+    });
   }
 
   function persistScratch() {
@@ -375,7 +455,28 @@ export function createEditorEngine(driver, hostCtx = null) {
 
   function sendRawMidi(bytes, description) {
     if (!ensureMidiOut()) return false;
+    if (!bytes) return true;
     try {
+      const isMulti = Array.isArray(bytes) && (bytes.length === 0 || bytes[0] instanceof Uint8Array);
+      if (isMulti) {
+        if (bytes.length === 0) return true;
+        let totalLen = 0;
+        for (const msg of bytes) {
+          state.midiOut.send(msg);
+          totalLen += msg.length;
+        }
+        blinkMidiLed('out');
+        if (description) {
+          const flat = new Uint8Array(totalLen);
+          let off = 0;
+          for (const msg of bytes) {
+            flat.set(msg, off);
+            off += msg.length;
+          }
+          rawLogMidi('tx', description, flat);
+        }
+        return true;
+      }
       state.midiOut.send(bytes);
       blinkMidiLed('out');
       if (bytes.length >= 2 && (bytes[0] & 0xF0) === 0xB0 && (bytes[1] === 120 || bytes[1] === 121 || bytes[1] === 123)) {
@@ -507,6 +608,166 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (entry.timer) clearTimeout(entry.timer);
     }
     editThrottle.clear();
+    midiApi.clearThrottle?.(ctx);
+  }
+
+  function updateResendButtonLabel() {
+    if (!el.btnResend) return;
+    if (state.paramPushActive) {
+      el.btnResend.textContent = 'Cancel';
+    } else if (supportsParamResend && resendAltHeld) {
+      el.btnResend.textContent = 'Resend Params';
+    } else {
+      el.btnResend.textContent = 'Resend';
+    }
+  }
+
+  function cancelParamPush() {
+    if (!state.paramPushActive) return false;
+    paramPushToken++;
+    state.paramPushActive = false;
+    updateResendButtonLabel();
+    return true;
+  }
+
+  function resolveActiveWireUnits(patchObj = state.patch, { skipDumpOnly = true } = {}) {
+    const units = [];
+    const seenWireKeys = new Set();
+    let skippedDumpOnly = 0;
+
+    for (const p of paramsApi.list) {
+      const transport = p.transport || 'param';
+      if (transport === 'none') continue;
+      if (typeof p.isActive === 'function' && !p.isActive(patchObj)) continue;
+      const id = paramsApi.getId(p);
+      const wireKey = p.wireKey ?? String(id);
+      if (skipDumpOnly && transport === 'dump-only') {
+        skippedDumpOnly++;
+        continue;
+      }
+      if (seenWireKeys.has(wireKey)) continue;
+      seenWireKeys.add(wireKey);
+      units.push({ param: p, id, wireKey, transport });
+    }
+    return { units, skippedDumpOnly };
+  }
+
+  function diffPatches(patchA, patchB, { skipDumpOnly = true } = {}) {
+    const changedWireKeys = new Set();
+    for (const p of paramsApi.list) {
+      const id = paramsApi.getId(p);
+      if (paramsApi.getValue(patchA, id) !== paramsApi.getValue(patchB, id)) {
+        changedWireKeys.add(p.wireKey ?? String(id));
+      }
+    }
+    const resolved = resolveActiveWireUnits(patchB, { skipDumpOnly });
+    return {
+      units: resolved.units.filter((u) => changedWireKeys.has(u.wireKey)),
+      skippedDumpOnly: resolved.skippedDumpOnly,
+    };
+  }
+
+  function patchesMatchParams(patchA, patchB) {
+    if (!patchA || !patchB) return false;
+    return diffPatches(patchA, patchB, { skipDumpOnly: false }).units.length === 0;
+  }
+
+  function resolveFetchedSlotName(prevSlot, fetchedPatch, fetchedName) {
+    const prevName = (prevSlot?.name || '').trim();
+    if (!prevSlot || prevSlot.empty || !prevName) return fetchedName;
+    const prevPatch = bankStore.getSlotPatch(prevSlot);
+    if (!patchesMatchParams(prevPatch, fetchedPatch)) return fetchedName;
+
+    // Synths that do not persist patch names on hardware always keep the in-memory name
+    // when the fetched parameters match the existing slot.
+    if (patchApi.hasHardwareName === false) return prevName;
+
+    // Synths with hardware names keep a longer/mixed-case computer name if hardware returned
+    // an empty name or a name matching the hardware-normalized version of prevName.
+    const hwName = (patchApi.getName(fetchedPatch) || '').trim();
+    if (!hwName) return prevName;
+    const norm = patchApi.normalizeHardwareName;
+    if (norm && norm(prevName).trim() === norm(hwName).trim()) {
+      return prevName;
+    }
+    return fetchedName;
+  }
+
+  async function sendPatchAsParams(
+    patchObj = state.patch,
+    { label = '', diffAgainst = null, paceMs = paramPushDelayMs, skipDumpOnly = true, quiet = false } = {}
+  ) {
+    if (!supportsParamResend) return false;
+    if (state.paramPushActive) {
+      cancelParamPush();
+      return false;
+    }
+    if (!ensureMidiOut()) return false;
+
+    clearEditThrottle();
+    const { units, skippedDumpOnly } = diffAgainst
+      ? diffPatches(diffAgainst, patchObj, { skipDumpOnly })
+      : resolveActiveWireUnits(patchObj, { skipDumpOnly });
+
+    if (units.length === 0) {
+      if (!quiet) {
+        const skipNote = skippedDumpOnly ? ` (${skippedDumpOnly} dump-only skipped)` : '';
+        setActionStatus(`No parameter changes to send to ${meta.synthName}${skipNote}`, 'ok');
+      }
+      return true;
+    }
+
+    const token = ++paramPushToken;
+    state.paramPushActive = true;
+    updateResendButtonLabel();
+    if (!quiet) {
+      setActionStatus(`Sending ${units.length} parameter changes to ${meta.synthName}…`);
+    }
+
+    let sent = 0;
+    let failed = false;
+    try {
+      for (let idx = 0; idx < units.length; idx++) {
+        if (token !== paramPushToken || !state.midiOut) break;
+        const encoded = midiApi.encodeParamMessages(ctx, patchObj, units[idx].param);
+        if (encoded) {
+          const messages =
+            encoded instanceof Uint8Array || Array.isArray(encoded) ? encoded : encoded.messages;
+          const desc =
+            encoded instanceof Uint8Array || Array.isArray(encoded) ? '' : encoded.description || '';
+          if (messages) {
+            if (!sendRawMidi(messages, desc)) {
+              failed = true;
+              break;
+            }
+            sent++;
+          }
+        }
+        if (paceMs > 0 && idx < units.length - 1 && token === paramPushToken) {
+          await sleep(paceMs);
+        }
+      }
+    } finally {
+      if (token === paramPushToken) {
+        state.paramPushActive = false;
+        updateResendButtonLabel();
+      }
+    }
+
+    const canceled = token !== paramPushToken;
+    if (!quiet && !failed) {
+      if (canceled) {
+        setActionStatus(`Canceled parameter resend (${sent}/${units.length} sent)`);
+      } else {
+        const skipNote = skippedDumpOnly ? ` (${skippedDumpOnly} dump-only skipped)` : '';
+        const tag = label ? ` for ${label}` : '';
+        setActionStatus(
+          `Sent ${sent} parameter changes${tag} to ${meta.synthName}${skipNote}`,
+          'ok'
+        );
+      }
+    }
+    return !failed && !canceled;
   }
 
   function scheduleLiveEdit(throttleKey, buildBytes, description, valueSig, isFinal) {
@@ -550,17 +811,15 @@ export function createEditorEngine(driver, hostCtx = null) {
   }
 
   function currentPatchName() {
-    return patchApi.getName(state.patch, state.patchName);
+    return patchApi.getName(state.patch);
   }
 
   function displayedPatchName() {
-    return state.comparingOriginal
-      ? patchApi.getName(state.cleanPatch, state.cleanPatchName)
-      : patchApi.getName(state.patch, state.patchName);
+    return patchApi.getName(displayedPatch());
   }
 
   function isScratchModified() {
-    return patchApi.isModified(state.patch, state.cleanPatch, state.patchName, state.cleanPatchName);
+    return patchApi.isModified(state.patch, state.cleanPatch);
   }
 
   function toHexBytes(bytes) {
@@ -651,6 +910,7 @@ export function createEditorEngine(driver, hostCtx = null) {
         kbdHeldNotes.clear();
         kbdSustainChannel = null;
         syncHeldMidiLeds();
+        cancelParamPush();
         clearEditThrottle();
       }
       if (info.userInitiated) {
@@ -743,11 +1003,73 @@ export function createEditorEngine(driver, hostCtx = null) {
   });
 
   // ==================== VISUAL SYNC & COMPARE ====================
+  function messageBytesSignature(msgs) {
+    if (!msgs) return '';
+    if (msgs instanceof Uint8Array) return Array.from(msgs).join(',');
+    if (Array.isArray(msgs)) {
+      return msgs.map((m) => (m instanceof Uint8Array ? Array.from(m).join(',') : String(m))).join('|');
+    }
+    return String(msgs);
+  }
+
+  function unwrapEncodedParam(encoded) {
+    if (!encoded) return { messages: null, description: '' };
+    if (encoded instanceof Uint8Array || Array.isArray(encoded)) {
+      return { messages: encoded, description: '' };
+    }
+    return { messages: encoded.messages || null, description: encoded.description || '' };
+  }
+
+  function defaultOnLiveParamEdit(id, val, { isFinal, fromBadge }) {
+    if (!midiApi.encodeParamMessages) return;
+    const def = paramById.get(id);
+    if (!def) return;
+    if (def.transport === 'dump-only') {
+      if (!midiApi.dumpOnlyLiveFallback) return;
+      const { messages, description } = unwrapEncodedParam(
+        midiApi.encodeParamMessages(ctx, state.patch, def, { allowDumpFallback: true })
+      );
+      if (messages) {
+        sendRawMidi(
+          messages,
+          description || `${def.shortName || def.name} = ${paramsApi.formatValue(def, val, state.patch)}`
+        );
+      }
+      return;
+    }
+    const { messages, description } = unwrapEncodedParam(midiApi.encodeParamMessages(ctx, state.patch, def));
+    if (!messages) return;
+    const throttleKey = def.wireKey ?? String(id);
+    const sig = messageBytesSignature(messages);
+    const desc = description || `${def.shortName || def.name} = ${paramsApi.formatValue(def, val, state.patch)}`;
+    scheduleLiveEdit(
+      throttleKey,
+      () => unwrapEncodedParam(midiApi.encodeParamMessages(ctx, state.patch, def)).messages,
+      desc,
+      sig,
+      isFinal || fromBadge
+    );
+  }
+
   function updateAllEnvelopePreviews() {
     const active = displayedPatch();
     for (const spec of envSpecs) {
       if (!spec.svgEl) continue;
-      const [a, d, s, r, inverted = false] = spec.getADSR(active);
+      let a = 0;
+      let d = 0;
+      let s = 0;
+      let r = 0;
+      let inverted = false;
+      if (spec.getADSR) {
+        [a, d, s, r, inverted = false] = spec.getADSR(active);
+      } else if (spec.keys) {
+        [a, d, s, r] = spec.keys.map((k) => paramsApi.getValue(active, k));
+        if (spec.invertKey !== undefined) {
+          inverted = Boolean(paramsApi.getValue(active, spec.invertKey));
+        } else if (spec.invertWhen) {
+          inverted = Boolean(spec.invertWhen(active, (k) => paramsApi.getValue(active, k)));
+        }
+      }
       renderEnvelopeSvg(spec.svgEl, a, d, s, r, spec.max, spec.color, Boolean(inverted));
     }
   }
@@ -832,19 +1154,17 @@ export function createEditorEngine(driver, hostCtx = null) {
   }
 
   function sendScratchLive(patchObj = state.patch, opts = {}) {
+    cancelParamPush();
     return midiApi.sendLiveScratch(ctx, patchObj, opts);
   }
 
   function loadIntoScratch(patchObj, origin, { sendToSynth = true, patchName = null, statusMsg = '' } = {}) {
+    cancelParamPush();
     state.comparingOriginal = false;
     paramControls.clearStash();
     state.patch = patchApi.clone(patchObj);
     state.cleanPatch = patchApi.clone(patchObj);
-    if (patchApi.separateName) {
-      const nm = String(patchName ?? '').slice(0, 40);
-      state.patchName = nm;
-      state.cleanPatchName = nm;
-    } else if (patchName !== null) {
+    if (patchName !== null) {
       const nm = String(patchName).slice(0, 40);
       patchApi.setName(state.patch, nm);
       patchApi.setName(state.cleanPatch, nm);
@@ -888,12 +1208,19 @@ export function createEditorEngine(driver, hostCtx = null) {
     }
   }
 
-  function onUserParamChange(id, rawVal, isFinal, { keepStash = false, fromBadge = false } = {}) {
+  function onUserParamChange(
+    id,
+    rawVal,
+    isFinal,
+    { keepStash = false, fromBadge = false, sendMidi = true } = {}
+  ) {
     if (state.comparingOriginal) return;
     if (!keepStash) paramControls.deleteStash(id);
-    const res = paramsApi.setValue(state.patch, id, rawVal);
-    if (!res) return;
-    const { value, changed } = res;
+    const prevVal = paramsApi.getValue(state.patch, id);
+    const rawRes = paramsApi.setValue(state.patch, id, rawVal);
+    if (rawRes === null || rawRes === undefined) return;
+    const value = typeof rawRes === 'object' ? rawRes.value : rawRes;
+    const changed = typeof rawRes === 'object' ? Boolean(rawRes.changed) : prevVal !== value;
 
     paramControls.syncOne(id, value);
     paramsApi.onAfterEdit?.(ctx, id, value, { isFinal, fromBadge, changed });
@@ -908,8 +1235,12 @@ export function createEditorEngine(driver, hostCtx = null) {
       persistScratch();
     }
 
-    if (state.midiOut && (changed || isFinal || fromBadge)) {
-      midiApi.onLiveParamEdit(ctx, id, value, { isFinal, fromBadge, changed });
+    if (sendMidi && state.midiOut && (changed || isFinal || fromBadge)) {
+      if (midiApi.onLiveParamEdit) {
+        midiApi.onLiveParamEdit(ctx, id, value, { isFinal, fromBadge, changed });
+      } else {
+        defaultOnLiveParamEdit(id, value, { isFinal, fromBadge, changed });
+      }
     }
   }
 
@@ -977,7 +1308,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     for (const entry of entries) {
       const opt = document.createElement('option');
       opt.value = String(entry.key);
-      const lbl = entry.slot?.name || (!patchApi.separateName ? bankStore.getSlotPatch(entry.slot)?.name : '');
+      const lbl = entry.slot?.name || bankStore.getSlotPatch(entry.slot)?.name || '';
       opt.textContent = lbl ? `${entry.code} (${lbl})` : entry.code;
       el.browserDestSlot.appendChild(opt);
     }
@@ -993,16 +1324,11 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (!skipConfirm && !(await guardUnsavedChanges(`load ${slotMeta.code}`))) return;
 
     const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
-    const displayName = slot.empty
-      ? ''
-      : slot.name || (!patchApi.separateName ? rawPatch.name || '' : '');
-    if (!patchApi.separateName) {
-      patchApi.setName(rawPatch, displayName);
-    }
+    const displayName = slot.empty ? '' : slot.name || rawPatch.name || '';
+    patchApi.setName(rawPatch, displayName);
     const origin = addressing.addressToOrigin(slotMeta.addr, displayName, { isEmpty: Boolean(slot.empty) });
     loadIntoScratch(rawPatch, origin, {
       sendToSynth,
-      patchName: patchApi.separateName ? displayName : null,
       statusMsg: `Loaded ${origin.label} into Scratch`,
     });
   }
@@ -1038,11 +1364,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     const markingEmpty = Boolean(patchApi.isEmptyName?.(rawName));
     const cleanName = markingEmpty ? '' : rawName;
 
-    if (patchApi.separateName) {
-      state.patchName = cleanName;
-    } else {
-      patchApi.setName(state.patch, cleanName);
-    }
+    patchApi.setName(state.patch, cleanName);
 
     const slotKey = addressing.addressToGroupSlotKey(state.workingBank, addr);
     const inGroup = slotKey !== null;
@@ -1085,9 +1407,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       paramControls.clearStash();
       state.origin = origin;
       state.cleanPatch = patchApi.clone(state.patch);
-      if (patchApi.separateName) {
-        state.cleanPatchName = state.patchName;
-      }
       state.scratchDirty = false;
       clearEditThrottle();
 
@@ -1189,7 +1508,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       bankStore.getSlotKeys(bank).map((key) => {
         const slot = bankStore.getSlot(bank, key);
         const sm = addressing.getSlotMeta(bank, key);
-        const fallbackPatchName = !patchApi.separateName ? bankStore.getSlotPatch(slot)?.name || '' : '';
+        const fallbackPatchName = bankStore.getSlotPatch(slot)?.name || '';
         return {
           key,
           numText: sm.numText,
@@ -1227,15 +1546,13 @@ export function createEditorEngine(driver, hostCtx = null) {
       } else {
         if (trimmed === slot.name && !slot.empty) return;
         slot.name = trimmed;
-        if (!patchApi.separateName) {
-          patchApi.setName(bankStore.getSlotPatch(slot), trimmed);
-        }
+        patchApi.setName(bankStore.getSlotPatch(slot), trimmed);
         if (trimmed) {
           if (!slot.created || slot.empty) slot.created = now;
           slot.empty = false;
         }
         slot.updated = now;
-        if (!patchApi.separateName) slot.synced = false;
+        if (patchApi.hasHardwareName !== false) slot.synced = false;
         slot.diskSynced = false;
         slot.synthNeedsClear = false;
       }
@@ -1250,13 +1567,8 @@ export function createEditorEngine(driver, hostCtx = null) {
         const nextName = isNowEmpty ? '' : trimmed;
         state.origin = addressing.addressToOrigin(sm.addr, nextName, { isEmpty: isNowEmpty });
         if (!state.scratchDirty) {
-          if (patchApi.separateName) {
-            state.patchName = nextName;
-            state.cleanPatchName = nextName;
-          } else {
-            patchApi.setName(state.patch, nextName);
-            patchApi.setName(state.cleanPatch, nextName);
-          }
+          patchApi.setName(state.patch, nextName);
+          patchApi.setName(state.cleanPatch, nextName);
           persistScratchNow();
         }
         refreshOriginDisplay();
@@ -1299,8 +1611,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     groupSidebar.render();
   }
 
-  function setBankProgress(active, pct = 0, text = '', mode = 'store') {
-    groupSidebar.setTransferProgress(active, pct, text, { mode });
+  function setBankProgress(active, pct = 0, text = '', mode = 'store', slotKey = null) {
+    groupSidebar.setTransferProgress(active, pct, text, { mode, slotKey });
   }
 
   // ==================== BULK GROUP STORE & FETCH ====================
@@ -1354,8 +1666,10 @@ export function createEditorEngine(driver, hostCtx = null) {
           true,
           Math.round((sent / targetKeys.length) * 100),
           `Storing ${sm.code} (${sent}/${targetKeys.length})…`,
-          'store'
+          'store',
+          sameRange ? key : null
         );
+        if (sameRange) renderBankSidebar();
 
         const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
         const hwPatch = patchApi.prepareHardwarePatch
@@ -1376,6 +1690,7 @@ export function createEditorEngine(driver, hostCtx = null) {
         if (sameRange) {
           slot.synced = true;
           slot.synthNeedsClear = false;
+          renderBankSidebar();
         }
         if (delayMs > 0) await sleep(delayMs);
       }
@@ -1385,7 +1700,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       }
       if (sameRange) {
         storeMod.saveWorkingBank(state.workingBank);
-        renderBankSidebar();
       }
       logMidi('tx', `Stored ${sent} slot(s) of ${rangeInfo.label} to ${meta.synthName}`);
       const note = meta.groupStoreSuccessNote || '';
@@ -1400,7 +1714,8 @@ export function createEditorEngine(driver, hostCtx = null) {
       setActionStatus(`Store Group failed: ${err.message}`, 'error');
     } finally {
       state.bankTransferCancel = false;
-      setBankProgress(false, 0, '', 'store');
+      setBankProgress(false, 0, '', 'store', null);
+      renderBankSidebar();
     }
   }
 
@@ -1468,15 +1783,21 @@ export function createEditorEngine(driver, hostCtx = null) {
           true,
           Math.round(((idx + 1) / keys.length) * 100),
           `Fetching ${sm.code} (${idx + 1}/${keys.length})…`,
-          'fetch'
+          'fetch',
+          key
         );
+        renderBankSidebar();
 
         let decoded = null;
         for (let attempt = 0; attempt < maxAttempts && !decoded && !state.bankTransferCancel; attempt++) {
           if (attempt > 0) await sleep(retryDelayMs);
           const waitPromise = waitForGroupSlotReply(sm.addr, timeoutMs);
           blinkMidiLed('out');
-          await midiApi.requestGroupSlot(ctx, sm.addr);
+          if (midiApi.requestGroupSlot) {
+            await midiApi.requestGroupSlot(ctx, sm.addr);
+          } else if (midiApi.requestPatch) {
+            await midiApi.requestPatch(ctx, sm.addr, { isGroupFetch: true });
+          }
           decoded = await waitPromise;
         }
 
@@ -1491,12 +1812,11 @@ export function createEditorEngine(driver, hostCtx = null) {
             emptyCount++;
           } else {
             const slot = bankStore.getSlot(state.workingBank, key);
+            const finalName = resolveFetchedSlotName(prevSlot, extracted.patch, extracted.name);
             const nextPatch = patchApi.clone(extracted.patch);
-            if (!patchApi.separateName) {
-              patchApi.setName(nextPatch, extracted.name);
-            }
+            patchApi.setName(nextPatch, finalName);
             bankStore.setSlotPatch(slot, nextPatch);
-            slot.name = extracted.name;
+            slot.name = finalName;
             if (!slot.created || slot.empty) slot.created = now;
             slot.updated = now;
             slot.empty = false;
@@ -1505,6 +1825,7 @@ export function createEditorEngine(driver, hostCtx = null) {
             slot.synthNeedsClear = false;
             fetched++;
           }
+          renderBankSidebar();
         }
         if (delayMs > 0) await sleep(delayMs);
       }
@@ -1526,8 +1847,6 @@ export function createEditorEngine(driver, hostCtx = null) {
 
         if (reloadKey !== undefined) {
           await selectGroupSlot(reloadKey, { skipConfirm: true, sendToSynth: true });
-        } else {
-          renderBankSidebar();
         }
 
         if (state.bankTransferCancel) {
@@ -1554,7 +1873,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     } finally {
       state.bankFetchResolver = null;
       state.bankTransferCancel = false;
-      setBankProgress(false, 0, '', 'fetch');
+      setBankProgress(false, 0, '', 'fetch', null);
+      renderBankSidebar();
     }
   }
 
@@ -1664,7 +1984,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       bankStore.getSlotKeys(bank).map((key, idx) => {
         const slot = bankStore.getSlot(bank, key);
         const sm = addressing.getSlotMeta(bank, key);
-        const fallbackName = !patchApi.separateName ? bankStore.getSlotPatch(slot)?.name || '' : '';
+        const fallbackName = bankStore.getSlotPatch(slot)?.name || '';
         return {
           key,
           numText: sm.archiveNumText ?? sm.numText ?? String(idx + 1).padStart(2, '0'),
@@ -1703,7 +2023,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     onAuditionSlot: ({ numText, slot }) => {
       if (!ensureMidiOut()) return;
       const p = bankStore.getSlotPatch(slot);
-      const label = `${slot.name || (!patchApi.separateName ? p.name : '') || numText} (Audition)`;
+      const label = `${slot.name || p.name || numText} (Audition)`;
       sendScratchLive(p, { label, quiet: false, isAudition: true });
       setActionStatus(`Auditioning "${slot.name || numText}" on ${meta.synthName}`, 'ok');
     },
@@ -1714,9 +2034,8 @@ export function createEditorEngine(driver, hostCtx = null) {
       const sm = addressing.getSlotMeta(state.workingBank, destKey);
       const pulled = patchApi.clone(bankStore.getSlotPatch(slot));
       const now = new Date().toISOString();
-      const label =
-        slot.name || (!patchApi.separateName ? pulled.name : '') || `Pulled ${numText || srcKey}`;
-      if (!patchApi.separateName) patchApi.setName(pulled, label);
+      const label = slot.name || pulled.name || `Pulled ${numText || srcKey}`;
+      patchApi.setName(pulled, label);
       bankStore.setSlotPatch(target, pulled);
       target.name = label;
       target.notes = slot.notes || '';
@@ -1804,12 +2123,15 @@ export function createEditorEngine(driver, hostCtx = null) {
     refreshSysExPreview,
     refreshOriginDisplay,
     renderBankSidebar,
+    renderStatusPills: (container, pills) => renderStatusPills(container, pills, openDeepDiveTab),
     openDeepDiveTab,
     flashFollowKnobsLed,
+    getParam: (id, patchObj = state.patch) => paramsApi.getValue(patchObj, id),
     onParamEdit: (id, rawVal, opts = {}) =>
       onUserParamChange(id, rawVal, opts.isFinal ?? true, {
         keepStash: Boolean(opts.keepStash),
         fromBadge: Boolean(opts.fromBadge),
+        sendMidi: opts.sendMidi !== false,
       }),
 
     ensureMidiOut,
@@ -1818,6 +2140,10 @@ export function createEditorEngine(driver, hostCtx = null) {
     scheduleLiveEdit,
     clearEditThrottle,
     sendScratchLive,
+    resolveActiveWireUnits,
+    diffPatches,
+    sendPatchAsParams,
+    cancelParamPush,
     logMidi,
     setActionStatus,
 
@@ -1858,12 +2184,26 @@ export function createEditorEngine(driver, hostCtx = null) {
         clearTimeout(state.pendingFetchTimer);
         state.pendingFetchTimer = null;
       }
-      loadIntoScratch(fetchedPatch, origin, {
+      let effectiveOrigin = origin;
+      let effectiveName = patchName;
+      if (addressing.isWritableOrigin(origin)) {
+        const slotKey = addressing.originToGroupSlotKey(state.workingBank, origin);
+        if (slotKey !== null) {
+          const prevSlot = bankStore.getSlot(state.workingBank, slotKey);
+          const fallbackName = patchName !== null ? patchName : patchApi.getName(fetchedPatch);
+          const resolvedName = resolveFetchedSlotName(prevSlot, fetchedPatch, fallbackName);
+          if (resolvedName !== fallbackName) {
+            effectiveName = resolvedName;
+            effectiveOrigin = addressing.addressToOrigin(addressing.originToAddress(origin), resolvedName);
+          }
+        }
+      }
+      loadIntoScratch(fetchedPatch, effectiveOrigin, {
         sendToSynth: !isLiveSlot,
-        patchName,
+        patchName: effectiveName,
       });
       setActionStatus(
-        statusMsg || `Fetched ${origin.label} into Scratch`,
+        statusMsg || `Fetched ${effectiveOrigin.label} into Scratch`,
         checksumOk ? 'ok' : 'error'
       );
     },
@@ -1927,6 +2267,7 @@ export function createEditorEngine(driver, hostCtx = null) {
         kbdController.releaseAll(false);
         releaseKbdNotes(false);
         state.channel = Number(el.midiChannel.value) || defaultChannel;
+        clearEditThrottle();
         el.midiChannel.blur();
         savePrefs();
         setActionStatus(`MIDI Channel set to ${state.channel}`);
@@ -1954,23 +2295,40 @@ export function createEditorEngine(driver, hostCtx = null) {
 
     el.patchNameInput.addEventListener('input', () => {
       const val = el.patchNameInput.value.slice(0, 40);
-      if (patchApi.separateName) {
-        if (state.patchName !== val) {
-          state.patchName = val;
-          markScratchChanged();
-        }
-      } else if (patchApi.getName(state.patch, '') !== val) {
+      if (patchApi.getName(state.patch) !== val) {
         patchApi.setName(state.patch, val);
         markScratchChanged();
       }
     });
 
-    el.btnResend.addEventListener('click', () => {
+    el.btnResend.addEventListener('click', (e) => {
+      if (state.paramPushActive) {
+        cancelParamPush();
+        return;
+      }
       if (!ensureMidiOut()) return;
+      if (supportsParamResend && e?.altKey) {
+        sendPatchAsParams(state.patch, { label: state.origin.label });
+        return;
+      }
       if (sendScratchLive(state.patch, { label: `Resend ${state.origin.label}`, quiet: false })) {
         setActionStatus(`Resent "${state.origin.label}" to ${meta.synthName}`, 'ok');
       }
     });
+
+    if (supportsParamResend && el.btnResend) {
+      const setAlt = (down) => {
+        resendAltHeld = down;
+        updateResendButtonLabel();
+      };
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Alt') setAlt(true);
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'Alt') setAlt(false);
+      });
+      window.addEventListener('blur', () => setAlt(false));
+    }
 
     el.btnStoreOrigin.addEventListener('click', () => {
       if (!addressing.isWritableOrigin(state.origin)) return;
@@ -2013,18 +2371,47 @@ export function createEditorEngine(driver, hostCtx = null) {
       const target = dialogsApi.readFetchDialogTarget(ctx, el);
       await midiApi.selectOnSynth(ctx, target);
     });
-    if (el.btnFetchEditBuf && midiApi.requestEditBufferFetch) {
+    if (el.btnFetchEditBuf && hasEditBufFetch) {
       el.btnFetchEditBuf.addEventListener('click', async () => {
         el.fetchDialog.close();
         if (!(await guardUnsavedChanges('fetch Edit Buffer'))) return;
-        midiApi.requestEditBufferFetch(ctx);
+        if (midiApi.requestEditBufferFetch) {
+          await midiApi.requestEditBufferFetch(ctx);
+        } else if (midiApi.requestEditBuffer) {
+          if (!ensureMidiOut()) return;
+          if (!state.midiIn) {
+            setActionStatus(
+              `Select a From Synth port (${meta.synthName} MIDI OUT) to Fetch Edit Buffer`,
+              'error'
+            );
+            return;
+          }
+          const label = (await midiApi.requestEditBuffer(ctx)) || 'Edit Buffer';
+          setActionStatus(`Waiting for ${label} from ${meta.synthName}…`);
+          ctx.startPendingFetchTimer(label, midiApi.singleFetchTimeoutMs ?? 2500);
+        }
       });
     }
     el.btnFetchConfirm.addEventListener('click', async () => {
       const target = dialogsApi.readFetchDialogTarget(ctx, el);
       el.fetchDialog.close();
       if (!(await guardUnsavedChanges(`fetch ${target.label || 'preset'}`))) return;
-      await midiApi.requestSingleFetch(ctx, target);
+      if (midiApi.requestSingleFetch) {
+        await midiApi.requestSingleFetch(ctx, target);
+      } else if (midiApi.requestPatch) {
+        if (!ensureMidiOut()) return;
+        if (!state.midiIn) {
+          setActionStatus(
+            `Select a From Synth port (${meta.synthName} MIDI OUT) to Fetch`,
+            'error'
+          );
+          return;
+        }
+        const label = target.label || 'preset';
+        await midiApi.requestPatch(ctx, target, { isGroupFetch: false });
+        setActionStatus(`Waiting for ${label} from ${meta.synthName}…`);
+        ctx.startPendingFetchTimer(label, midiApi.singleFetchTimeoutMs ?? 2500);
+      }
     });
 
     dialogsApi.bindDialogEvents?.(ctx, el);
@@ -2052,7 +2439,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       const wasComparing = state.comparingOriginal;
       loadIntoScratch(state.cleanPatch, state.origin, {
         sendToSynth: !wasComparing,
-        patchName: patchApi.separateName ? state.cleanPatchName : null,
       });
       setActionStatus(`Reverted Scratch to ${state.origin.label}`, 'ok');
     });
@@ -2108,7 +2494,6 @@ export function createEditorEngine(driver, hostCtx = null) {
         const p = tmpl.create();
         loadIntoScratch(p, addressing.makeNonRamOrigin('init', tmpl.label), {
           sendToSynth: true,
-          patchName: patchApi.separateName ? (tmpl.patchName ?? tmpl.label) : null,
           statusMsg: tmpl.statusMsg || `Loaded ${tmpl.label} into Scratch`,
         });
       });
@@ -2121,7 +2506,6 @@ export function createEditorEngine(driver, hostCtx = null) {
         const res = randomize(ctx);
         loadIntoScratch(res.patch, addressing.makeNonRamOrigin('random', res.originLabel), {
           sendToSynth: true,
-          patchName: patchApi.separateName ? (res.patchName ?? res.originLabel) : null,
           statusMsg: res.statusMsg || `Generated random patch`,
         });
       });
@@ -2269,24 +2653,14 @@ export function createEditorEngine(driver, hostCtx = null) {
       state.patch = savedScratch.patch;
       state.cleanPatch = savedScratch.cleanPatch;
       state.origin = savedScratch.origin;
-      if (patchApi.separateName) {
-        const activeKey = addressing.isWritableOrigin(savedScratch.origin)
-          ? addressing.originToGroupSlotKey(state.workingBank, savedScratch.origin)
-          : null;
-        const fallbackName =
-          activeKey !== null ? bankStore.getSlot(state.workingBank, activeKey)?.name || '' : '';
-        state.patchName = savedScratch.patchName || fallbackName;
-        state.cleanPatchName = savedScratch.cleanPatchName || state.patchName;
-      }
       state.scratchDirty = savedScratch.dirty;
+      if (state.origin?.kind === 'ram' && !addressing.isWritableOrigin(state.origin)) {
+        state.origin = addressing.makeNonRamOrigin('scratch', state.origin.label || 'Scratch');
+      }
     } else {
       const seed = addressing.getDefaultInitialOrigin(state.workingBank);
       state.patch = patchApi.clone(seed.patch);
       state.cleanPatch = patchApi.clone(seed.patch);
-      if (patchApi.separateName) {
-        state.patchName = seed.patchName || '';
-        state.cleanPatchName = seed.patchName || '';
-      }
       state.origin = seed.origin;
       state.scratchDirty = false;
     }
@@ -2294,6 +2668,10 @@ export function createEditorEngine(driver, hostCtx = null) {
     midiApi.onPatchLoadedIntoScratch?.(ctx, state.patch);
     refreshAllControls();
     renderBankSidebar();
+    const storageResetNotice = storeMod.consumeStorageResetNotice?.();
+    if (storageResetNotice) {
+      setActionStatus(storageResetNotice);
+    }
     bindEvents();
     kbdController.updateDisplay();
     if (!isSharedHost) {
@@ -2321,6 +2699,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     onSharedChannelChange: (ch) => {
       kbdController.releaseAll(false);
       state.channel = ch;
+      clearEditThrottle();
     },
     onSharedMidiMessage: (event) => midiApi.onMidiMessage(ctx, event),
     onExternalNotePlayed: (note, vel) => uiApi.onNotePlayed?.(ctx, note, vel),

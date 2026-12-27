@@ -21,6 +21,7 @@ const files = [
   'common/archive-browser.js',
   'common/group-file-io.js',
   'common/group-sidebar.js',
+  'common/memory-map.js',
   'common/editor-chrome.js',
   'common/editor-engine.js',
   'Max/max-midi.js',
@@ -37,17 +38,35 @@ for (const rel of files) {
 }
 print(`OK: checkModuleSyntax passed for all ${files.length} JS modules.`);
 
-// 2. MAX bank-store checks
+// 2. MAX bank-store & lossless codec checks
 assert(maxBank.RAM_SLOT_MIN === 80, `MAX RAM_SLOT_MIN=${maxBank.RAM_SLOT_MIN}`);
 assert(maxBank.RAM_SLOT_MAX === 98, `MAX RAM_SLOT_MAX=${maxBank.RAM_SLOT_MAX}`);
 assert(maxBank.RAM_SLOT_COUNT === 19, `MAX RAM_SLOT_COUNT=${maxBank.RAM_SLOT_COUNT}`);
 assert(maxBank.SCRATCH_RAM_SLOT === 99, `MAX SCRATCH_RAM_SLOT=${maxBank.SCRATCH_RAM_SLOT}`);
 
 const maxB = maxBank.createEmptyBank('Test MAX');
-const maxKeys = Object.keys(maxB.slots).map(Number).sort((a, b) => a - b);
-assert(maxKeys.length === 19, `MAX slots count=${maxKeys.length}`);
-assert(maxKeys[0] === 80 && maxKeys[18] === 98, `MAX slot range ${maxKeys[0]}..${maxKeys[18]}`);
-assert(!('99' in maxB.slots), 'MAX bank should not contain reserved slot 99');
+assert(Array.isArray(maxB.slots) && maxB.slots.length === 19, `MAX slots array length=${maxB.slots?.length}`);
+assert(maxB.slots[0].patch?.bytes instanceof Uint8Array && maxB.slots[0].patch.bytes.length === 16, 'MAX slot 0 patch.bytes must be 16-byte Uint8Array');
+assert(maxBank.slotToHardwareAddress(0).slot === 80 && maxBank.slotToHardwareAddress(18).slot === 98, 'MAX slot address range 80..98');
+
+// Verify lossless raw-byte preservation (Six-Trak Z5 Unison = Byte 14 bit 7 & Byte 15 bits 6..7)
+const z5Probe = maxMidi.createInitPatch('saw');
+z5Probe.bytes[14] |= 0x80; // Z5 Unison
+z5Probe.bytes[15] |= 0xc0; // Reserved bits 6..7
+maxMidi.setParamValue(z5Probe, 12, 0); // Toggle Z0 on same Byte 14
+maxMidi.setParamValue(z5Probe, 19, 1); // Toggle Z6 on same Byte 15
+const z5Syx = maxMidi.encodeSoundDumpSysEx(80, z5Probe);
+const z5Dec = maxMidi.decodeSoundDumpSysEx(z5Syx);
+assert(z5Dec && (z5Dec.patch.bytes[14] & 0x80) === 0x80, 'MAX codec must preserve Six-Trak Z5 Unison bit losslessly');
+assert((z5Dec.patch.bytes[15] & 0xc0) === 0xc0, 'MAX codec must preserve Byte 15 reserved bits losslessly');
+assert(maxMidi.getParamValue(z5Dec.patch, 12) === 0 && maxMidi.getParamValue(z5Dec.patch, 19) === 1, 'MAX bit edits lost across SysEx');
+
+// Verify hardware-confirmed Z1 (Byte 14 bit 3 = Pulse #14) and Z2 (Byte 14 bit 4 = Tri #13) mapping
+const pulsePatch = maxMidi.createInitPatch('pulse');
+assert((pulsePatch.bytes[14] & 0x1c) === 0x08, `Expected Pulse = Z1 (0x08), got 0x${(pulsePatch.bytes[14] & 0x1c).toString(16)}`);
+maxMidi.setParamValue(pulsePatch, 14, 0);
+maxMidi.setParamValue(pulsePatch, 13, 1);
+assert((pulsePatch.bytes[14] & 0x1c) === 0x10, `Expected Tri = Z2 (0x10), got 0x${(pulsePatch.bytes[14] & 0x1c).toString(16)}`);
 
 const maxSyx = maxBank.encodeBankSysEx(maxB);
 assert(maxSyx.length === 19 * 37, `MAX bank syx length=${maxSyx.length}, expected 703`);
@@ -56,26 +75,38 @@ const decodedMax = maxBank.decodeMultiSysEx(maxSyx);
 assert(decodedMax.length === 19, `decodedMax.length=${decodedMax.length}`);
 assert(decodedMax[0].preset === 80 && decodedMax[18].preset === 98, 'decodedMax preset range 80..98');
 
-// JSON round-trip (packed 74-char hex sysex) & backward compatibility with legacy 20-slot bank (containing slot 99)
+// JSON round-trip (packed 74-char hex sysex) & safe non-crashing rejection of legacy object-keyed MAX data
 const maxDefault = maxBank.createEmptyBank();
 assert(maxDefault.name === 'max-80-98.json', `Expected default MAX filename max-80-98.json, got ${maxDefault.name}`);
 const maxJsonStr = maxBank.serializeBankJson(maxB);
 const maxJson = JSON.parse(maxJsonStr);
-assert(typeof maxJson.slots[80].sysex === 'string' && maxJson.slots[80].sysex.length === 74, `Expected 74-char packed hex sysex, got ${maxJson.slots[80].sysex?.length}`);
-assert(maxJson.slots[80].sysex.startsWith('f001') && maxJson.slots[80].sysex.endsWith('f7'), 'MAX packed hex sysex framing invalid');
-assert(maxJson.slots[81].empty === true && maxJson.slots[81].sysex === '', 'MAX empty slot must serialize with empty sysex');
+assert(Array.isArray(maxJson.slots) && maxJson.slots.length === 19, 'MAX serialized JSON slots must be 19-element array');
+assert(typeof maxJson.slots[0].sysex === 'string' && maxJson.slots[0].sysex.length === 74, `Expected 74-char packed hex sysex, got ${maxJson.slots[0].sysex?.length}`);
+assert(maxJson.slots[0].sysex.startsWith('f001') && maxJson.slots[0].sysex.endsWith('f7'), 'MAX packed hex sysex framing invalid');
+assert(maxJson.slots[1].empty === true && maxJson.slots[1].sysex === '', 'MAX empty slot must serialize with empty sysex');
 const maxRt = maxBank.parseBankJson(maxJsonStr);
-assert(maxRt.slots[80].name === 'Init Saw' && maxRt.slots[80].empty === false && maxRt.slots[81].empty === true, 'MAX packed hex JSON round-trip failed');
-maxJson.slots[99] = { name: 'Legacy 99', notes: '', empty: false, params: maxMidi.createBasicSound('saw') };
-const normalizedLegacy = maxBank.normalizeBank(maxJson);
-const normKeys = Object.keys(normalizedLegacy.slots).map(Number).sort((a, b) => a - b);
-assert(normKeys.length === 19, `normalizedLegacy count=${normKeys.length}`);
-assert(!('99' in normalizedLegacy.slots), 'legacy slot 99 should be dropped');
-print('OK: MAX bank-store (19 slots 80..98, #99 reserved, 703-byte syx, packed hex JSON + legacy compat).');
+assert(maxRt.slots[0].name === 'Init Saw' && maxRt.slots[0].empty === false && maxRt.slots[1].empty === true, 'MAX packed hex JSON round-trip failed');
+
+// Legacy object-keyed MAX JSON must reject cleanly in parseBankJson and reset safely in normalizeBank
+const legacyObjBank = { version: 1, synth: 'sci-max', name: 'old.json', slots: { 80: { name: 'Old', empty: false, params: {} } } };
+let legacyRejected = false;
+try {
+  maxBank.parseBankJson(JSON.stringify(legacyObjBank));
+} catch (err) {
+  legacyRejected = /array|legacy/i.test(err.message);
+}
+assert(legacyRejected, 'Expected MAX parseBankJson to cleanly reject legacy object-keyed JSON');
+const normalizedLegacy = maxBank.normalizeBank(legacyObjBank);
+assert(Array.isArray(normalizedLegacy.slots) && normalizedLegacy.slots.length === 19, 'MAX normalizeBank must safely reset legacy object data to 19-slot array');
+print('OK: MAX bank-store (19-slot array 80..98, #99 reserved, lossless 16B patch, 703B syx, safe legacy rejection).');
 
 // 3. Parameter counts & Matrix-1000 codec & bank-store checks
 assert(maxMidi.PARAMETERS.length === 35, `MAX PARAMETERS.length=${maxMidi.PARAMETERS.length}`);
-assert(m1000Midi.PARAMETERS.length === 96, `M1000 PARAMETERS.length=${m1000Midi.PARAMETERS.length}`);
+assert(m1000Midi.PARAMETERS.length === 126, `M1000 PARAMETERS.length=${m1000Midi.PARAMETERS.length}`);
+assert(
+  m1000Midi.PARAMETERS.filter((p) => !p.customUi).length === 96,
+  `M1000 standard widget params=${m1000Midi.PARAMETERS.filter((p) => !p.customUi).length}`
+);
 
 const mixParam = m1000Midi.PARAMETERS.find(p => p.param === 20);
 assert(mixParam && mixParam.invertSlider === true, 'Matrix-1000 param #20 should have invertSlider: true');

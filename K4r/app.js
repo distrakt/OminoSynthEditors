@@ -8,10 +8,11 @@ import {
   formatFixedKey,
   createInitPatch,
   clonePatch,
+  normalizeHardwareName,
   writeNameToBytes,
   getParamValue,
   setParamValue,
-  encodeParamSysEx,
+  encodeParamMessages,
   encodePatchSysEx,
   decodePatchSysEx,
   decodeWriteStatusSysEx,
@@ -21,11 +22,20 @@ import {
 } from './k4r-midi.js';
 import * as bankStoreMod from './bank-store.js';
 import { createEditorEngine } from '../common/editor-engine.js';
+import { createMemoryMap } from '../common/memory-map.js';
 
-const { GROUP_SIZE, RAM_GROUPS, getGroupInfo, slotToHardwareAddress, createEmptySlot, sanitizeFilename } =
-  bankStoreMod;
+const { GROUP_SIZE, RAM_GROUPS, sanitizeFilename } = bankStoreMod;
 
-const SLOT_KEYS = Array.from({ length: GROUP_SIZE }, (_, i) => i);
+const memory = createMemoryMap({
+  banks: NUM_BANKS,
+  patchesPerBank: PATCHES_PER_BANK,
+  bankNames: BANK_LETTERS,
+  ranges: RAM_GROUPS,
+  groupSize: GROUP_SIZE,
+  formatCode: ({ bank, patchNum }) => formatSlotCode(bank, patchNum),
+  formatPatchOption: ({ patchNum }) => String(patchNum + 1),
+  userBadge: 'INT',
+});
 
 const dom = {};
 let engineCtx = null;
@@ -45,30 +55,14 @@ function bindCustomDom() {
     dca: document.getElementById(`subpanel-dca${n}`),
     extra: document.getElementById(`subpanel-s${n}-extra`),
   }));
+  dom.dcf2Subpanels = [
+    document.getElementById('subpanel-dcf2'),
+    document.getElementById('subpanel-dcf2-env'),
+  ];
 }
 
 function getActiveChannel() {
   return engineCtx?.state?.channel || Number(document.getElementById('midi-channel')?.value) || 1;
-}
-
-function isWritableOrigin(origin) {
-  return (
-    origin?.kind === 'ram' &&
-    typeof origin.bank === 'number' &&
-    origin.bank >= 0 &&
-    origin.bank < NUM_BANKS &&
-    typeof origin.patchNum === 'number' &&
-    origin.patchNum >= 0 &&
-    origin.patchNum < PATCHES_PER_BANK
-  );
-}
-
-function findGroupSlotIndex(bank, hwBank, patchNum) {
-  if (!bank) return -1;
-  const g = getGroupInfo(bank.groupId);
-  if (hwBank !== g.bank) return -1;
-  const idx = patchNum - g.start;
-  return idx >= 0 && idx < GROUP_SIZE ? idx : -1;
 }
 
 function formatParamValue(p, val) {
@@ -78,20 +72,6 @@ function formatParamValue(p, val) {
 }
 
 // ==================== HERO STATUS PILLS ====================
-function renderStatusPills(ctx, container, pills) {
-  if (!container) return;
-  container.innerHTML = '';
-  for (const pill of pills) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `status-pill${pill.tone === 'cyan' ? ' tone-cyan' : ''}`;
-    btn.textContent = pill.label;
-    btn.title = pill.title || `Open Deep Dive (${pill.label})`;
-    btn.addEventListener('click', () => ctx.openDeepDiveTab(pill.tab));
-    container.appendChild(btn);
-  }
-}
-
 function hasSourceExtraMods(gv, n) {
   return (
     gv(`s${n}lvlprs`) !== 50 ||
@@ -104,20 +84,24 @@ function hasSourceExtraMods(gv, n) {
 
 function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   const gv = (key) => getParamValue(active, PARAM_BY_KEY.get(key));
-  const srcMode = gv('sourcemode'); // 0=Normal, 1=Twin, 2=Double
-  const s3Active = srcMode === 2 && gv('s3mute') === 1 && gv('s3level') > 0;
-  const s4Active = srcMode === 2 && gv('s4mute') === 1 && gv('s4level') > 0;
+  const srcMode = gv('sourcemode'); // 0=Normal (S1+S2->F1), 1=Twin (S1+S2->F1, S3+S4->F2), 2=Double (S1–S4->F1->F1)
+  const s3Active = srcMode > 0 && gv('s3mute') === 1 && gv('s3level') > 0;
+  const s4Active = srcMode > 0 && gv('s4mute') === 1 && gv('s4level') > 0;
 
-  // Dim muted Source + paired DCA + Extras subpanels, and dim Fixed Key slider when Fixed Key is off
+  // Dim muted/inactive Source + paired DCA + Extras subpanels, DCF 2 outside Twin mode, and Fixed Key slider when off
   if (dom.sourceSubpanels) {
     dom.sourceSubpanels.forEach((pair, idx) => {
       const n = idx + 1;
-      const muted = gv(`s${n}mute`) === 0;
-      pair.src?.classList.toggle('subpanel-muted', muted);
-      pair.dca?.classList.toggle('subpanel-muted', muted);
-      pair.extra?.classList.toggle('subpanel-muted', muted);
+      const inactive = (n >= 3 && srcMode === 0) || gv(`s${n}mute`) === 0;
+      pair.src?.classList.toggle('subpanel-muted', inactive);
+      pair.dca?.classList.toggle('subpanel-muted', inactive);
+      pair.extra?.classList.toggle('subpanel-muted', inactive);
       ctx.paramControls.setDimmed(`s${n}fix`, gv(`s${n}keytrack`) === 0);
     });
+  }
+  if (dom.dcf2Subpanels) {
+    const f2Inactive = srcMode !== 1;
+    dom.dcf2Subpanels.forEach((el) => el?.classList.toggle('subpanel-muted', f2Inactive));
   }
 
   const pS1 = [];
@@ -134,9 +118,9 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   }
   if (s3Active || s4Active) {
     const lbl = s3Active && s4Active ? 'S3+S4' : s3Active ? 'S3 ON' : 'S4 ON';
-    pS1.push({ label: lbl, tab: 'tab-dd-s34', tone: 'cyan', title: 'Double mode Sources 3/4 active in Deep Dive' });
+    pS1.push({ label: lbl, tab: 'tab-dd-s34', tone: 'cyan', title: 'Twin/Double mode Sources 3/4 active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsS1, pS1);
+  ctx.renderStatusPills(dom.pillsS1, pS1);
 
   const pS2 = [];
   if (gv('s2keytrack') === 1) {
@@ -153,19 +137,19 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   if (gv('ams1s2') === 1) {
     pS2.push({ label: 'AM 1→2', tab: 'tab-dd-src-extra', title: 'Amplitude Modulation S1 → S2 active' });
   }
-  renderStatusPills(ctx, dom.pillsS2, pS2);
+  ctx.renderStatusPills(dom.pillsS2, pS2);
 
   const pDca1 = [];
   if (hasSourceExtraMods(gv, 1)) {
     pDca1.push({ label: 'MODS', tab: 'tab-dd-src-extra', title: 'S1 DCA Pressure/KS/Time mods active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsDca1, pDca1);
+  ctx.renderStatusPills(dom.pillsDca1, pDca1);
 
   const pDca2 = [];
   if (hasSourceExtraMods(gv, 2)) {
     pDca2.push({ label: 'MODS', tab: 'tab-dd-src-extra', title: 'S2 DCA Pressure/KS/Time mods active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsDca2, pDca2);
+  ctx.renderStatusPills(dom.pillsDca2, pDca2);
 
   const pVib = [];
   const autoBendOn = gv('abtime') > 0 && gv('abdepth') !== 50;
@@ -178,21 +162,28 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   if (gv('presfreq') !== 50) {
     pVib.push({ label: 'PRS→FRQ', tab: 'tab-dd-mod-extra', title: 'Pressure → Pitch active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsVib, pVib);
+  ctx.renderStatusPills(dom.pillsVib, pVib);
 
   const pLfo = [];
   if (gv('lfoprs') !== 50) {
     pLfo.push({ label: 'PRS→LFO', tab: 'tab-dd-mod-extra', title: 'Pressure → LFO depth active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsLfo, pLfo);
+  ctx.renderStatusPills(dom.pillsLfo, pLfo);
 
   const pDcf1 = [];
-  if (srcMode > 0) {
+  if (srcMode === 1) {
     pDcf1.push({
-      label: srcMode === 1 ? 'TWIN · F2' : 'DBL · F2',
+      label: 'TWIN · F2',
       tab: 'tab-dd-s34',
       tone: 'cyan',
-      title: 'DCF 2 active in Twin/Double mode (Deep Dive → Sources 3 & 4 · Filter 2)',
+      title: 'Twin mode: S1+S2 → DCF 1, S3+S4 → DCF 2 (8 voices)',
+    });
+  } else if (srcMode === 2) {
+    pDcf1.push({
+      label: 'DBL · F1×2',
+      tab: 'tab-dd-s34',
+      tone: 'cyan',
+      title: 'Double mode: S1–S4 → cascaded DCF 1 → DCF 1 (8 voices; DCF 2 unused)',
     });
   }
   if (gv('f1cutprs') !== 50 || gv('f1cutks') !== 50) {
@@ -201,7 +192,7 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   if (gv('f1tmvelon') !== 50 || gv('f1tmveloff') !== 50 || gv('f1tmks') !== 50) {
     pDcf1.push({ label: 'ENV MODS', tab: 'tab-dd-mod-extra', title: 'DCF 1 envelope time mods active in Deep Dive' });
   }
-  renderStatusPills(ctx, dom.pillsDcf1, pDcf1);
+  ctx.renderStatusPills(dom.pillsDcf1, pDcf1);
 
   if (dom.tabBtnS34) {
     dom.tabBtnS34.textContent =
@@ -211,8 +202,8 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   }
   if (dom.deepSummaryBadge) {
     const bits = [];
-    if (srcMode === 1) bits.push('Twin · DCF 2');
-    if (srcMode === 2) bits.push(s3Active || s4Active ? 'Double · S3/S4 · DCF 2' : 'Double · DCF 2');
+    if (srcMode === 1) bits.push(s3Active || s4Active ? 'Twin · S3/S4 · DCF 2' : 'Twin · DCF 2');
+    if (srcMode === 2) bits.push(s3Active || s4Active ? 'Double · S3/S4 · F1×2' : 'Double · F1×2');
     if (gv('ams3s4') === 1) bits.push('AM S3→S4');
     if (autoBendOn) bits.push('Auto-Bend');
     dom.deepSummaryBadge.textContent = bits.length > 0 ? bits.join(' · ') : 'Normal 2-Source · deep sections neutral';
@@ -362,11 +353,11 @@ const engine = createEditorEngine({
                     kind: 'module',
                     titleId: 'mod-dd-s34-title',
                     role: 'osc',
-                    title: 'SOURCES 3 & 4 · DCA 3 & 4 (DOUBLE MODE)',
+                    title: 'SOURCES 3 & 4 · DCA 3 & 4 (TWIN / DOUBLE MODE)',
                     bodyClass: 'osc-tri-layout',
                     subpanels: [
-                      { id: 'subpanel-s3', className: 'subpanel-osc', title: 'Source 3 (S3 → DCF 2)', headerSlotId: 'hdr-s3-mute', items: [{ id: 'ctrl-dd-s3' }] },
-                      { id: 'subpanel-s4', className: 'subpanel-osc', title: 'Source 4 (S4 → DCF 2)', headerSlotId: 'hdr-s4-mute', items: [{ id: 'ctrl-dd-s4' }] },
+                      { id: 'subpanel-s3', className: 'subpanel-osc', title: 'Source 3 (Twin→F2 · Dbl→F1×2)', headerSlotId: 'hdr-s3-mute', items: [{ id: 'ctrl-dd-s3' }] },
+                      { id: 'subpanel-s4', className: 'subpanel-osc', title: 'Source 4 (Twin→F2 · Dbl→F1×2)', headerSlotId: 'hdr-s4-mute', items: [{ id: 'ctrl-dd-s4' }] },
                       { id: 'subpanel-dca3', className: 'subpanel-amp', title: 'DCA 3 Envelope (S3)', envSvgId: 'svg-dca3', items: [{ id: 'ctrl-dd-dca3' }] },
                       { id: 'subpanel-dca4', className: 'subpanel-amp', title: 'DCA 4 Envelope (S4)', envSvgId: 'svg-dca4', items: [{ id: 'ctrl-dd-dca4' }] },
                       { id: 'subpanel-s3-extra', className: 'subpanel-osc', title: 'Source 3 — Delay, Key Track, Curves & DCA Mods', items: [{ id: 'ctrl-dd-s3-extra' }] },
@@ -378,11 +369,11 @@ const engine = createEditorEngine({
                     titleId: 'mod-dd-dcf2-title',
                     role: 'filter',
                     title: 'FILTER 2 & FILTER ENV (DCF 2)',
-                    tag: 'TWIN / DOUBLE MODE',
+                    tag: 'TWIN MODE ONLY (S3+S4)',
                     bodyClass: 'filter-layout',
                     subpanels: [
-                      { title: 'Digital Filter 2 (DCF 2)', items: [{ id: 'ctrl-dd-dcf2' }] },
-                      { title: 'DCF 2 Envelope & Time Mods', envSvgId: 'svg-dcf2', items: [{ id: 'ctrl-dd-dcf2-env' }] },
+                      { id: 'subpanel-dcf2', title: 'Digital Filter 2 (DCF 2)', items: [{ id: 'ctrl-dd-dcf2' }] },
+                      { id: 'subpanel-dcf2-env', title: 'DCF 2 Envelope & Time Mods', envSvgId: 'svg-dcf2', items: [{ id: 'ctrl-dd-dcf2-env' }] },
                     ],
                   },
                 ],
@@ -415,88 +406,22 @@ const engine = createEditorEngine({
 
   bankStore: {
     module: bankStoreMod,
-    getSlotKeys: () => SLOT_KEYS,
-    getSlot: (bank, i) => bank.slots[i],
-    setSlot: (bank, i, slot) => { bank.slots[i] = slot; },
-    makeBlankSlot: (i) => createEmptySlot(i, null),
-    getSlotPatch: (slot) => slot.patch,
-    setSlotPatch: (slot, patch) => { slot.patch = patch; },
-    getSyxExportInfo: (bank, bytes) => {
-      const g = getGroupInfo(bank.groupId);
-      const filename = `${sanitizeFilename(bank.name.replace(/\.json$/i, ''))}-${g.shortLabel}.syx`;
-      return {
-        filename,
-        statusMessage: `Exported K4r SysEx group (${bytes.length} bytes) -> ${filename}`,
-      };
-    },
   },
 
-  addressing: {
-    ranges: RAM_GROUPS,
-    getRangeInfo: (bank) => getGroupInfo(bank?.groupId ?? 0),
-    getSlotMeta: (bank, i) => {
-      const addr = slotToHardwareAddress(bank.groupId, i);
-      return { numText: addr.code, archiveNumText: addr.code, code: addr.code, addr };
-    },
-    isWritableOrigin,
-    formatOriginCode: (o) => formatSlotCode(o.bank, o.patchNum),
-    formatOriginLed: (o) =>
-      isWritableOrigin(o)
-        ? { digits: formatSlotCode(o.bank, o.patchNum), badge: 'INT', badgeClass: 'ram' }
-        : { digits: 'EDT', badge: o?.kind === 'editbuf' ? 'BUF' : 'SCR', badgeClass: 'rom' },
-    originToAddress: (o) => ({ bank: o.bank, patchNum: o.patchNum }),
-    originToGroupSlotKey: (bank, o) => {
-      const idx = findGroupSlotIndex(bank, o.bank, o.patchNum);
-      return idx >= 0 ? idx : null;
-    },
-    addressToGroupSlotKey: (bank, addr) => {
-      const idx = findGroupSlotIndex(bank, addr.bank, addr.patchNum);
-      return idx >= 0 ? idx : null;
-    },
-    addressToOrigin: (addr, name) => {
-      const code = formatSlotCode(addr.bank, addr.patchNum);
-      return {
-        kind: 'ram',
-        bank: addr.bank,
-        patchNum: addr.patchNum,
-        label: name ? `${code} · ${name}` : code,
-      };
-    },
-    makeNonRamOrigin: (kind, label) => ({ kind, bank: null, patchNum: null, label }),
-    getDefaultInitialOrigin: (bank) => {
-      const addr0 = slotToHardwareAddress(bank.groupId, 0);
-      const s0 = bank.slots[0];
-      const name0 = s0.name || s0.patch.name;
-      return {
-        patch: s0.patch,
-        origin: {
-          kind: 'ram',
-          bank: addr0.bank,
-          patchNum: addr0.patchNum,
-          label: name0 ? `${addr0.code} · ${name0}` : addr0.code,
-        },
-      };
-    },
-  },
+  memory,
 
   patch: {
+    normalizeHardwareName,
+    compareBytesLength: 130,
     createDefault: () => createInitPatch('saw'),
     clone: clonePatch,
-    isModified: (patch, cleanPatch) => {
-      if ((patch.name || '') !== (cleanPatch.name || '')) return true;
-      for (let i = 0; i < 130; i++) {
-        if (patch.bytes[i] !== cleanPatch.bytes[i]) return true;
-      }
-      return false;
-    },
-    getName: (patch) => patch.name || '',
     setName: (patch, name) => {
       patch.name = name;
       writeNameToBytes(patch.bytes, name || 'Init');
     },
     encodeSingleSyx: (patch, origin) => {
-      const bank = isWritableOrigin(origin) ? origin.bank : 0;
-      const num = isWritableOrigin(origin) ? origin.patchNum : 0;
+      const bank = memory.isWritableOrigin(origin) ? origin.bank : 0;
+      const num = memory.isWritableOrigin(origin) ? origin.patchNum : 0;
       const bytes = encodePatchSysEx(patch, bank, num, { channel: getActiveChannel(), toEditBuffer: false });
       const slug = sanitizeFilename(patch.name || 'k4r-patch');
       return { bytes, filename: `k4r-${formatSlotCode(bank, num)}-${slug}.syx` };
@@ -509,113 +434,34 @@ const engine = createEditorEngine({
         checksumText: toHex([bytes[138]]),
       };
     },
-    onSingleSyxImported: (decoded, fileName) => {
-      const p = clonePatch(decoded.patch);
-      return {
-        patch: p,
-        origin: {
-          kind: 'file',
-          bank: null,
-          patchNum: null,
-          label: `${fileName.slice(0, 22)}${p.name ? ' · ' + p.name : ''}`,
-        },
-        statusMsg: `Imported "${p.name || fileName}" into Scratch`,
-      };
-    },
   },
 
   params: {
     list: PARAMETERS,
-    getId: (p) => p.key,
-    getDomId: (_p, key) => `param-${key}`,
-    getContainer: (p) => document.getElementById(p.container),
-    getBadgeText: (p) => (p.paramNo !== null && p.paramNo !== undefined ? `P${p.paramNo}` : `s${p.byte}`),
+    getBadgeText: (p) => {
+      const m = p.key.match(/^[sf]([1-4])/);
+      const suffix = m ? `.${m[1]}` : '';
+      return p.paramNo !== null && p.paramNo !== undefined ? `P${p.paramNo}${suffix}` : `s${p.byte}${suffix}`;
+    },
     getTooltip: (p, { isSlider }) => {
       const loc = p.paramNo !== null && p.paramNo !== undefined ? `Param #${p.paramNo} (s${p.byte})` : `Byte s${p.byte} (23H dump)`;
       return `${loc}: ${p.name}${p.hint ? ' — ' + p.hint : ''}${isSlider ? ' · Double-click to reset' : ''}`;
     },
     formatValue: formatParamValue,
-    getDefaultValue: (p, defPatch) => getParamValue(defPatch, p),
     getValue: (patch, key) => getParamValue(patch, PARAM_BY_KEY.get(key)),
-    setValue: (patch, key, rawVal) => {
-      const def = PARAM_BY_KEY.get(key);
-      if (!def) return null;
-      const prevVal = getParamValue(patch, def);
-      const value = setParamValue(patch, def, rawVal);
-      return { value, changed: prevVal !== value };
-    },
+    setValue: (patch, key, rawVal) => setParamValue(patch, PARAM_BY_KEY.get(key), rawVal),
     onAfterEdit: (ctx) => {
       refreshHeroPillsAndSummary(ctx);
     },
   },
 
   envelopes: [
-    {
-      elementId: 'svg-dca1',
-      max: 100,
-      color: '#4ade80',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('s1attack')),
-        getParamValue(p, PARAM_BY_KEY.get('s1decay')),
-        getParamValue(p, PARAM_BY_KEY.get('s1sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('s1release')),
-      ],
-    },
-    {
-      elementId: 'svg-dca2',
-      max: 100,
-      color: '#4ade80',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('s2attack')),
-        getParamValue(p, PARAM_BY_KEY.get('s2decay')),
-        getParamValue(p, PARAM_BY_KEY.get('s2sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('s2release')),
-      ],
-    },
-    {
-      elementId: 'svg-dcf1',
-      max: 100,
-      color: '#38bdf8',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('f1attack')),
-        getParamValue(p, PARAM_BY_KEY.get('f1decay')),
-        getParamValue(p, PARAM_BY_KEY.get('f1sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('f1release')),
-      ],
-    },
-    {
-      elementId: 'svg-dca3',
-      max: 100,
-      color: '#4ade80',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('s3attack')),
-        getParamValue(p, PARAM_BY_KEY.get('s3decay')),
-        getParamValue(p, PARAM_BY_KEY.get('s3sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('s3release')),
-      ],
-    },
-    {
-      elementId: 'svg-dca4',
-      max: 100,
-      color: '#4ade80',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('s4attack')),
-        getParamValue(p, PARAM_BY_KEY.get('s4decay')),
-        getParamValue(p, PARAM_BY_KEY.get('s4sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('s4release')),
-      ],
-    },
-    {
-      elementId: 'svg-dcf2',
-      max: 100,
-      color: '#38bdf8',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('f2attack')),
-        getParamValue(p, PARAM_BY_KEY.get('f2decay')),
-        getParamValue(p, PARAM_BY_KEY.get('f2sustain')),
-        getParamValue(p, PARAM_BY_KEY.get('f2release')),
-      ],
-    },
+    { elementId: 'svg-dca1', max: 100, color: '#4ade80', keys: ['s1attack', 's1decay', 's1sustain', 's1release'] },
+    { elementId: 'svg-dca2', max: 100, color: '#4ade80', keys: ['s2attack', 's2decay', 's2sustain', 's2release'] },
+    { elementId: 'svg-dcf1', max: 100, color: '#38bdf8', keys: ['f1attack', 'f1decay', 'f1sustain', 'f1release'] },
+    { elementId: 'svg-dca3', max: 100, color: '#4ade80', keys: ['s3attack', 's3decay', 's3sustain', 's3release'] },
+    { elementId: 'svg-dca4', max: 100, color: '#4ade80', keys: ['s4attack', 's4decay', 's4sustain', 's4release'] },
+    { elementId: 'svg-dcf2', max: 100, color: '#38bdf8', keys: ['f2attack', 'f2decay', 'f2sustain', 'f2release'] },
   ],
 
   initTemplates: [
@@ -700,30 +546,22 @@ const engine = createEditorEngine({
     groupFetchRetries: 2,
     groupFetchRetryDelayMs: 220,
 
-    onLiveParamEdit: (ctx, key, val, { isFinal, fromBadge }) => {
-      const def = PARAM_BY_KEY.get(key);
-      if (!def) return;
-      const ch = ctx.state.channel;
+    dumpOnlyLiveFallback: true,
 
-      // s14 source mutes have no 10H parameter number in Kawai K4/K4r -> send 23H Edit Buffer Dump
-      if (def.paramNo === null || def.paramNo === undefined) {
-        ctx.scheduleLiveEdit(
-          'editbuf:mute',
-          () => encodePatchSysEx(ctx.state.patch, 0, 0, { channel: ch, toEditBuffer: true }),
-          `Edit Buffer (23H) ${def.name} = ${formatParamValue(def, val)}`,
-          `${ctx.state.patch.bytes[14]}`,
-          true
-        );
-        return;
-      }
-
-      ctx.scheduleLiveEdit(
-        `p:${def.key}`,
-        () => encodeParamSysEx(ctx.state.patch, def, ch),
-        `Param 10H #${def.paramNo} ${def.name} = ${formatParamValue(def, val)}`,
-        val,
-        isFinal || fromBadge
-      );
+    encodeParamMessages: (ctx, patchObj, param, opts = {}) => {
+      const msg = encodeParamMessages(patchObj, param, {
+        channel: ctx.state.channel,
+        allowDumpFallback: Boolean(opts.allowDumpFallback),
+      });
+      if (!msg) return null;
+      const val = getParamValue(patchObj, param);
+      return {
+        messages: msg,
+        description:
+          param.transport === 'dump-only'
+            ? `Edit Buffer (23H) ${param.name} = ${formatParamValue(param, val)}`
+            : `Param 10H #${param.paramNo} ${param.name} = ${formatParamValue(param, val)}`,
+      };
     },
 
     sendLiveScratch: (ctx, patchObj, { label = '', quiet = false } = {}) => {
@@ -760,32 +598,18 @@ const engine = createEditorEngine({
       );
     },
 
-    requestSingleFetch: (ctx, { bank, patchNum }) => {
-      if (!ctx.ensureMidiOut()) return;
-      if (!ctx.state.midiIn) {
-        ctx.setActionStatus('Select a MIDI In port (K4r MIDI OUT) to Fetch', 'error');
-        return;
-      }
-      const code = formatSlotCode(bank, patchNum);
+    requestPatch: (ctx, { bank, patchNum, code }, { isGroupFetch }) => {
+      const lbl = code || formatSlotCode(bank, patchNum);
       ctx.sendRawMidi(
         encodeRequestPatch(bank, patchNum, { channel: ctx.state.channel }),
-        `00H Request Single ${code}`
+        isGroupFetch ? `Group Fetch Req ${lbl}` : `00H Request Single ${lbl}`
       );
-      ctx.setActionStatus(`Waiting for ${code} from K4/K4r…`);
-      ctx.startPendingFetchTimer(code, 2500);
     },
 
     selectOnSynth: (ctx, { bank, patchNum }) => {
       const msg = encodeProgramChange(ctx.state.channel, bank, patchNum);
       ctx.sendRawMidi(msg, `Program Change -> ${formatSlotCode(bank, patchNum)}`);
       ctx.setActionStatus(`Selected ${formatSlotCode(bank, patchNum)} on K4/K4r (Scratch unchanged)`, 'ok');
-    },
-
-    requestGroupSlot: (ctx, addr) => {
-      ctx.sendRawMidi(
-        encodeRequestPatch(addr.bank, addr.patchNum, { channel: ctx.state.channel }),
-        `Group Fetch Req ${addr.code}`
-      );
     },
 
     matchGroupFetchReply: (decoded, addr) =>
@@ -814,8 +638,8 @@ const engine = createEditorEngine({
           if (ctx.resolveGroupFetch(single)) return true;
 
           const origin = single.isEditBuffer
-            ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${single.patch.name ? ' · ' + single.patch.name : ''}` }
-            : { kind: 'ram', bank: single.bank, patchNum: single.patchNum, label: `${code}${single.patch.name ? ' · ' + single.patch.name : ''}` };
+            ? memory.makeNonSlotOrigin('editbuf', `Edit Buffer${single.patch.name ? ' · ' + single.patch.name : ''}`)
+            : memory.makeSlotOrigin({ bank: single.bank, patchNum: single.patchNum }, single.patch.name);
 
           ctx.handleFetchedPatch({
             patch: single.patch,
@@ -850,59 +674,6 @@ const engine = createEditorEngine({
         ctx.logMidi('rx', `Program Change Ch ${ch} -> ${label}`, data);
       }
       return false;
-    },
-  },
-
-  dialogs: {
-    populateStaticSelects: () => {
-      dom.storeBankSelect = document.getElementById('store-bank-select');
-      dom.storePatchSelect = document.getElementById('store-patch-select');
-      dom.fetchBankSelect = document.getElementById('fetch-bank-select');
-      dom.fetchPatchSelect = document.getElementById('fetch-patch-select');
-
-      for (let b = 0; b < NUM_BANKS; b++) {
-        const label = `Bank ${BANK_LETTERS[b]} (${formatSlotCode(b, 0)}–${formatSlotCode(b, PATCHES_PER_BANK - 1)})`;
-        const opt1 = document.createElement('option');
-        opt1.value = String(b);
-        opt1.textContent = label;
-        dom.storeBankSelect.appendChild(opt1);
-
-        const opt2 = document.createElement('option');
-        opt2.value = String(b);
-        opt2.textContent = label;
-        dom.fetchBankSelect.appendChild(opt2);
-      }
-      for (let p = 0; p < PATCHES_PER_BANK; p++) {
-        const label = String(p + 1);
-        const opt1 = document.createElement('option');
-        opt1.value = String(p);
-        opt1.textContent = label;
-        dom.storePatchSelect.appendChild(opt1);
-
-        const opt2 = document.createElement('option');
-        opt2.value = String(p);
-        opt2.textContent = label;
-        dom.fetchPatchSelect.appendChild(opt2);
-      }
-    },
-    prepareStoreDialog: (ctx) => {
-      dom.storeBankSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.bank : 0);
-      dom.storePatchSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.patchNum : 0);
-    },
-    readStoreDialogTarget: () => ({
-      addr: {
-        bank: Number(dom.storeBankSelect.value) || 0,
-        patchNum: Number(dom.storePatchSelect.value) || 0,
-      },
-    }),
-    prepareFetchDialog: (ctx) => {
-      dom.fetchBankSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.bank : 0);
-      dom.fetchPatchSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.patchNum : 0);
-    },
-    readFetchDialogTarget: () => {
-      const bank = Number(dom.fetchBankSelect.value) || 0;
-      const patchNum = Number(dom.fetchPatchSelect.value) || 0;
-      return { bank, patchNum, label: formatSlotCode(bank, patchNum) };
     },
   },
 

@@ -149,7 +149,7 @@ export const PARAMETERS = [
   { byte: 16, param: 13, key: 'dco2Pw',    name: 'DCO 2 Pulse Width', shortName: 'Pulse Width', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'osc', group: 'dco2', control: 'slider', hint: 'DCO 2 pulse duty cycle' },
   { byte: 18, param: 16, key: 'dco2En',    name: 'DCO 2 Wave Enable', shortName: 'Waves', bits: 3, signed: false, min: 0, max: 7, tier: 'core', section: 'osc', group: 'dco2', control: 'bitmask', options: ['Pulse', 'Wave', 'Noise'], hint: 'Enable DCO 2 Pulse, Waveshape, and/or Noise' },
 
-  { byte: 20, param: 20, key: 'mix',       name: 'DCO 1 / DCO 2 Mix', shortName: 'Osc Mix', bits: 6, signed: false, min: 0, max: 63, invertSlider: true, tier: 'core', section: 'osc', group: 'mix', control: 'slider', formatValue: fmtMix, hint: 'Full left = DCO 1 only (hw 63), center = 50/50 (32), full right = DCO 2 only (hw 0)' },
+  { byte: 20, param: 20, key: 'mix',       name: 'DCO 1 / DCO 2 Mix', shortName: 'Osc Mix', bits: 6, signed: false, bipolar: true, min: 0, max: 63, invertSlider: true, tier: 'core', section: 'osc', group: 'mix', control: 'slider', formatValue: fmtMix, hint: 'Full left = DCO 1 only (hw 63), center = 50/50 (32), full right = DCO 2 only (hw 0)' },
   { byte: 25, param: 2,  key: 'dcoSync',   name: 'DCO Sync Mode', shortName: 'Sync', bits: 2, signed: false, min: 0, max: 3, tier: 'core', section: 'osc', group: 'mix', control: 'segmented', options: SYNC_MODES, hint: 'Hard/soft sync DCO 2 to DCO 1' },
   { byte: 32, param: 44, key: 'portaRate', name: 'Portamento Rate', shortName: 'Glide', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'osc', group: 'mix', control: 'slider', hint: 'Portamento / glide time' },
   { byte: 8,  param: 48, key: 'kbdMode',   name: 'Keyboard Mode', shortName: 'Voice Mode', bits: 2, signed: false, min: 0, max: 3, tier: 'core', section: 'osc', group: 'mix', control: 'segmented', options: KEYBOARD_MODES, hint: 'Voice allocation mode (Unison stacks all 6 voices)' },
@@ -258,14 +258,114 @@ export const PARAMETERS = [
   { byte: 101,param: 32, key: 'vcfFmPress',name: 'VCF FM ← Pressure', shortName: 'VCF FM ← Press', bits: 7, signed: true, min: -63, max: 63, tier: 'deep', section: 'deep-extra', group: 'routing', control: 'slider', formatValue: fmtSigned },
 ];
 
+for (const p of PARAMETERS) {
+  p.transport = 'param-sysex';
+  p.wireKey = `p:${p.param}`;
+}
+
+// 10 Matrix Modulation buses (bytes 104..133, Opcode 0BH atomic 3-field edit)
+for (let path = 0; path < 10; path++) {
+  const base = 104 + path * 3;
+  const wireKey = `mod:${path}`;
+  PARAMETERS.push(
+    {
+      byte: base,
+      param: null,
+      key: `mod${path}_src`,
+      name: `Mod Bus ${path} Source`,
+      shortName: `M${path} Src`,
+      bits: 5,
+      signed: false,
+      min: 0,
+      max: MOD_SOURCES.length - 1,
+      tier: 'deep',
+      customUi: true,
+      modPath: path,
+      modField: 'src',
+      options: MOD_SOURCES,
+      transport: 'param-sysex',
+      wireKey,
+    },
+    {
+      byte: base + 1,
+      param: null,
+      key: `mod${path}_amt`,
+      name: `Mod Bus ${path} Amount`,
+      shortName: `M${path} Amt`,
+      bits: 7,
+      signed: true,
+      min: -63,
+      max: 63,
+      tier: 'deep',
+      customUi: true,
+      modPath: path,
+      modField: 'amt',
+      formatValue: fmtSigned,
+      transport: 'param-sysex',
+      wireKey,
+    },
+    {
+      byte: base + 2,
+      param: null,
+      key: `mod${path}_dst`,
+      name: `Mod Bus ${path} Destination`,
+      shortName: `M${path} Dst`,
+      bits: 6,
+      signed: false,
+      min: 0,
+      max: MOD_DESTINATIONS.length - 1,
+      tier: 'deep',
+      customUi: true,
+      modPath: path,
+      modField: 'dst',
+      options: MOD_DESTINATIONS,
+      transport: 'param-sysex',
+      wireKey,
+    }
+  );
+}
+
+const SCALAR_PARAMETERS = PARAMETERS.filter((p) => !p.modField);
+
 export const PARAM_BY_BYTE = new Map(PARAMETERS.map((p) => [p.byte, p]));
-export const PARAM_BY_ID = new Map(PARAMETERS.map((p) => [p.param, p]));
+export const PARAM_BY_ID = new Map(
+  PARAMETERS.filter((p) => p.param !== null && p.param !== undefined).map((p) => [p.param, p])
+);
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
 
 export function clampParam(paramDef, value) {
   const n = Math.round(Number(value));
   if (Number.isNaN(n)) return paramDef.min;
   return Math.max(paramDef.min, Math.min(paramDef.max, n));
+}
+
+export function getParamValue(patch, param) {
+  if (!param) return undefined;
+  if (param.modField) {
+    return patch?.mods?.[param.modPath]?.[param.modField] ?? 0;
+  }
+  return patch?.params?.[param.byte];
+}
+
+export function setParamValue(patch, param, rawVal) {
+  if (!param || !patch) return undefined;
+  const value = clampParam(param, rawVal);
+  if (param.modField) {
+    if (!patch.mods) patch.mods = Array.from({ length: 10 }, () => ({ src: 0, amt: 0, dst: 0 }));
+    if (!patch.mods[param.modPath]) patch.mods[param.modPath] = { src: 0, amt: 0, dst: 0 };
+    patch.mods[param.modPath][param.modField] = value;
+  } else {
+    if (!patch.params) patch.params = {};
+    patch.params[param.byte] = value;
+  }
+  return value;
+}
+
+export function formatParamValue(param, val) {
+  if (!param) return String(val ?? '');
+  if (param.formatValue) return param.formatValue(val);
+  if (param.options) return param.options[val] ?? String(val);
+  return String(val).padStart(2, '0');
 }
 
 /**
@@ -305,7 +405,7 @@ export function decodeHardwareName(bytes) {
  */
 export function createInitPatch(template = 'saw') {
   const params = {};
-  for (const p of PARAMETERS) {
+  for (const p of SCALAR_PARAMETERS) {
     params[p.byte] = p.min > 0 ? p.min : 0;
   }
 
@@ -398,7 +498,7 @@ export function createInitPatch(template = 'saw') {
 
 export function clonePatch(patch) {
   const params = {};
-  for (const p of PARAMETERS) {
+  for (const p of SCALAR_PARAMETERS) {
     params[p.byte] = clampParam(p, patch?.params?.[p.byte] ?? 0);
   }
   const mods = Array.from({ length: 10 }, (_, i) => {
@@ -429,7 +529,7 @@ export function packPatchBytes(patch) {
   }
 
   // Bytes 8..103: scalar & bitmask parameters
-  for (const p of PARAMETERS) {
+  for (const p of SCALAR_PARAMETERS) {
     const val = clampParam(p, patch.params?.[p.byte] ?? 0);
     if (p.signed) {
       // 8-bit two's complement (consistent with 6809 sign extension of bit 6->7)
@@ -463,7 +563,7 @@ export function unpackPatchBytes(bytes) {
   const name = decodeHardwareName(bytes);
   const params = {};
 
-  for (const p of PARAMETERS) {
+  for (const p of SCALAR_PARAMETERS) {
     const b = bytes[p.byte];
     let val;
     if (p.signed && p.bits === 6) {
@@ -572,6 +672,19 @@ export function encodeModEdit(path, src, amt, dst) {
   const a = active ? (Math.max(-63, Math.min(63, Math.round(amt))) & 0x7F) : 0;
   const d = active ? (Math.max(0, Math.min(32, Math.round(dst))) & 0x7F) : 0;
   return new Uint8Array([0xF0, OBERHEIM_ID, MATRIX_DEVICE_ID, OPCODE_MOD_EDIT, p, s, a, d, 0xF7]);
+}
+
+/**
+ * Widget-agnostic, patch-explicit parameter encoder for live edits & parameter-only Resend.
+ * Scalar params emit 7-byte 06H Remote Parameter Edit; mod matrix params emit 9-byte 0BH atomic bus edit.
+ */
+export function encodeParamMessages(patch, param) {
+  if (!param || !patch) return null;
+  if (param.modField) {
+    const m = patch.mods?.[param.modPath] || { src: 0, amt: 0, dst: 0 };
+    return encodeModEdit(param.modPath, m.src, m.amt, m.dst);
+  }
+  return encodeParamEdit(param.param, getParamValue(patch, param));
 }
 
 /**

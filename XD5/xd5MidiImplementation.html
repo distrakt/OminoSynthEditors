@@ -85,7 +85,7 @@
 
 <span class="cm">2) 10H — Single Parameter Send (Host -&gt; XD-5, 10 bytes — live edit)</span>
 <span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 06</span> &lt;paramNo 0..44&gt; &lt;((ss &amp; 3) &lt;&lt; 1) | ((val &gt;&gt; 7) &amp; 1)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
-<span class="cm">   ss = 0..3 selects S1..S4 (or F1..F2 = 0..1); bit 0 of byte 7 carries bit 7 of 8-bit values (Wave P21 0..255).</span>
+<span class="cm">   ss = 0..3 selects S1..S4; for Filters DCF1/DCF2, ss uses source-pair addressing: 0/1 = F1 (00H/02H), 2/3 = F2 (04H/06H)! Bit 0 carries value MSB.</span>
 
 <span class="cm">3) 10H — Kit Parameter Send (Host -&gt; XD-5, 10 bytes — Phase 2)</span>
 <span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 06</span> &lt;paramNo 45..61&gt; &lt;keyIdx 0..87 (A-1..C7)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
@@ -236,7 +236,7 @@
         <h2><span class="sec-num">6.</span> Lookup Tables — Modes &amp; Complete 256 XD-5 ROM Waves</h2>
         <h3>Source Modes (s13 b1..0) · Poly Modes (s13 b3..2) · Submixes (s12)</h3>
         <div class="enum-grid">
-          <div class="enum-item"><span class="enum-idx">Src 0:</span><span>One</span></div><div class="enum-item"><span class="enum-idx">Src 1:</span><span>Twin</span></div><div class="enum-item"><span class="enum-idx">Src 2:</span><span>Double</span></div>
+          <div class="enum-item"><span class="enum-idx">Src 0:</span><span>Normal</span></div><div class="enum-item"><span class="enum-idx">Src 1:</span><span>Twin</span></div><div class="enum-item"><span class="enum-idx">Src 2:</span><span>Double</span></div>
           <div class="enum-item"><span class="enum-idx">Poly 0:</span><span>Poly 1</span></div><div class="enum-item"><span class="enum-idx">Poly 1:</span><span>Poly 2</span></div><div class="enum-item"><span class="enum-idx">Poly 2:</span><span>Solo</span></div>
           <div class="enum-item"><span class="enum-idx">Sub 0:</span><span>A</span></div><div class="enum-item"><span class="enum-idx">Sub 1:</span><span>B</span></div><div class="enum-item"><span class="enum-idx">Sub 2:</span><span>C</span></div><div class="enum-item"><span class="enum-idx">Sub 3:</span><span>D</span></div><div class="enum-item"><span class="enum-idx">Sub 4:</span><span>E</span></div><div class="enum-item"><span class="enum-idx">Sub 5:</span><span>F</span></div><div class="enum-item"><span class="enum-idx">Sub 6:</span><span>G</span></div><div class="enum-item"><span class="enum-idx">Sub 7:</span><span>H</span></div>
         </div>
@@ -265,6 +265,18 @@
         <div class="callout errata">
           <div class="callout-title"><span class="callout-tag">Verified Hardware Errata (Pages 5, 8 &amp; 9)</span> 22H Offset Typo, Output Patch P62 Hex &amp; I1–I6 Off-by-One</div>
           <p>Three printed manual errors confirmed on real XD-5 hardware: (1) Section 3-5 (p.5) mistakenly prints <code>D-16 s127..s130</code> (copy-paste from K4's 131-byte Single), whereas Section 4-10 (p.7) correctly shows <code>D-16 s91..s94</code>. (2) Section 4-14 (p.8) prints Output Parameter Send <code>sub1</code> as binary <code>00111101</code> / <code>3DH</code> (61), while live testing confirms <strong><code>3EH</code> (62)</strong> is the real hardware byte. (3) Section 7 (p.9) miscounts <code>L7..C..R7</code> as <code>0..15</code> and shifts <code>I1..I6</code> to <code>16..21</code>; live XD-5 LCD verification confirms <strong><code>0..14 = L7..Center(7)..R7</code></strong> and <strong><code>15..20 = I1..I6</code></strong> (<code>21</code> clamps to <code>I6</code>).</p>
+        </div>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Verified Hardware Quirk</span> 10H Filter 2 Addressing Uses <code>ss = 2</code> (<code>sub2 = 04H</code>), Not <code>ss = 1</code> (<code>02H</code>)</div>
+          <p>In <code>10H</code> Parameter Send, <code>sub2</code> encodes the 2-bit source index <code>ss</code> (`00000ssd`). Because Sources 1 &amp; 2 share Filter 1 and Sources 3 &amp; 4 share Filter 2, real XD-5 hardware maps <strong><code>ss = 0</code> (<code>00H</code>) and <code>ss = 1</code> (<code>02H</code>) both to Filter 1</strong>, and requires <strong><code>ss = 2</code> (<code>sub2 = 04H</code>) to edit Filter 2</strong> (e.g. <code>F0 40 00 10 00 06 23 04 16 F7</code> sets DCF 2 Cutoff = 22). Sending <code>sub2 = 02H</code> for DCF 2 silently overwrites Filter 1 instead!</p>
+        </div>
+        <div class="callout quirk">
+          <div class="callout-title"><span class="callout-tag">Voice Routing — Verified</span> Source Mode (Normal / Twin / Double)</div>
+          <p>Verified on real XD-5 hardware: <code>Normal</code> (0, MIDI booklet calls it <code>ONE</code>) routes <code>S1+S2 → Filter 1</code> (16 voices; S3/S4 &amp; Filter 2 unused); <code>Twin</code> (1) routes <code>S1+S2 → Filter 1</code> and <code>S3+S4 → Filter 2</code> independently in parallel (8 voices); <code>Double</code> (2) routes <code>S1+S2+S3+S4 → Filter 1 → Filter 1</code> cascaded for a steeper, peakier filter slope (8 voices; Kawai's manual diagram is literal — Filter 2 is unused).</p>
+        </div>
+        <div class="callout quirk">
+          <div class="callout-title"><span class="callout-tag">Hardware Quirk — Front-Panel System Setting</span> SYSTEM → GATE MODE Ignores MIDI Note Off</div>
+          <p>The XD-5 includes a front-panel <strong><code>SYSTEM → GATE MODE</code></strong> option (designed for older drum pads that only transmit Note On). When <code>GATE MODE = ON</code>, the XD-5 ignores incoming MIDI Note Off messages: one-shot percussion samples play all the way through even with DCA <code>A:0 D:0 S:100 R:0</code>, and looped DC waves (<code>001–041</code>) play a short fixed burst rather than sustaining or hanging. Set <code>GATE MODE = OFF</code> for normal keyboard Sustain and Release response. Like <code>RCV EXCL</code> and <code>INT PROTECT</code>, System settings have no MIDI SysEx/CC control on the XD-5.</p>
         </div>
       </section>
 

@@ -11,22 +11,21 @@ import {
   PARAM_BY_BYTE,
   PARAM_BY_CC,
   formatSlotCode,
-  formatOsc2Fine,
-  formatPanDepth,
+  formatParamValue,
+  modAssignParamKey,
   createInitPatch,
   clonePatch,
+  normalizeHardwareName,
   writeNameToBytes,
   getParamValue,
   setParamValue,
   getRibbonTargetByteIndex,
   getVelocityTargetByteIndex,
-  getModAssignDepth,
-  setModAssignDepth,
   countActiveModAssigns,
   updateActiveIndicators,
   encodeRequestPatch,
   encodeRequestEditBuffer,
-  encodeParamDt1,
+  encodeParamMessages,
   encodePatchSysExPackets,
   encodePatchSysEx,
   decodeDt1Frame,
@@ -35,11 +34,9 @@ import {
 } from './jp8000-midi.js';
 import * as bankStoreMod from './bank-store.js';
 import { createEditorEngine } from '../common/editor-engine.js';
+import { createMemoryMap } from '../common/memory-map.js';
 
-const { GROUP_SIZE, RAM_GROUPS, getGroupInfo, slotToHardwareAddress, createEmptySlot, sanitizeFilename } =
-  bankStoreMod;
-
-const SLOT_KEYS = Array.from({ length: GROUP_SIZE }, (_, i) => i);
+const { GROUP_SIZE, RAM_GROUPS, sanitizeFilename } = bankStoreMod;
 
 const COMPANION_DISPLAY = {
   osc2range: 'osc2fine',
@@ -54,7 +51,6 @@ let detectedDeviceId = DEFAULT_DEVICE_ID; // 0x10..0x1F (Dev ID 17..32)
 let activePart = 'upper';                 // 'upper' (01 00 40 00) | 'lower' (01 00 42 00)
 let pendingLivePkt2Timer = null;
 const pendingRxPackets = new Map();       // 2-packet RQ1 reply reassembly
-const dt1Throttle = new Map();
 
 function getActiveDeviceId() {
   return detectedDeviceId;
@@ -72,33 +68,18 @@ function bindCustomDom() {
   dom.btnResetRib = document.getElementById('btn-reset-rib');
 }
 
-function isWritableOrigin(origin) {
-  return (
-    origin?.kind === 'ram' &&
-    typeof origin.patchIdx === 'number' &&
-    origin.patchIdx >= 0 &&
-    origin.patchIdx < NUM_USER_PATCHES
-  );
-}
-
-function findGroupSlotIndex(bank, patchIdx) {
-  if (!bank) return -1;
-  const g = getGroupInfo(bank.groupId);
-  const idx = patchIdx - g.start;
-  return idx >= 0 && idx < GROUP_SIZE ? idx : -1;
-}
-
-function formatParamValue(p, val, active) {
-  if (p.key === 'osc2fine') {
-    return formatOsc2Fine(val, getParamValue(active, PARAM_BY_KEY.get('osc2range')));
-  }
-  if (p.key === 'amplfo1') {
-    return formatPanDepth(val, getParamValue(active, PARAM_BY_KEY.get('panmode')));
-  }
-  if (p.formatValue) return p.formatValue(val);
-  if (p.options) return p.options[val] ?? String(val);
-  return String(val);
-}
+const memory = createMemoryMap({
+  totalSlots: NUM_USER_PATCHES,
+  ranges: RAM_GROUPS,
+  groupSize: GROUP_SIZE,
+  formatCode: ({ id }) => formatSlotCode(id),
+  formatPatchOption: ({ id, code }) => `U:${code} (Bank ${id < 64 ? 'A' : 'B'})`,
+  formatNonSlotLed: (o) => ({
+    digits: activePart === 'lower' ? 'LOW' : 'UPR',
+    badge: o?.kind === 'editbuf' ? 'BUF' : 'SCR',
+    badgeClass: 'rom',
+  }),
+});
 
 // ==================== DYNAMIC OSC 1 CONTROL 1 & 2 LABELS ====================
 function syncOsc1DynamicLabels(ctx, active) {
@@ -108,14 +89,6 @@ function syncOsc1DynamicLabels(ctx, active) {
   ctx.paramControls.setLabel('osc1ctrl2', lbl2);
 }
 
-// ==================== THROTTLED LIVE DT1 SENDER ====================
-function clearDt1Throttle() {
-  for (const entry of dt1Throttle.values()) {
-    if (entry.timer) clearTimeout(entry.timer);
-  }
-  dt1Throttle.clear();
-}
-
 function cancelPendingLivePkt2() {
   if (pendingLivePkt2Timer) {
     clearTimeout(pendingLivePkt2Timer);
@@ -123,64 +96,7 @@ function cancelPendingLivePkt2() {
   }
 }
 
-function transmitDt1Now(ctx, rawOffset, dataBytes, description) {
-  if (!ctx.state.midiOut) return;
-  const msg = encodeParamDt1(rawOffset, dataBytes, {
-    part: activePart,
-    deviceId: getActiveDeviceId(),
-  });
-  ctx.sendRawMidi(msg, description);
-}
-
-function scheduleDt1Edit(ctx, key, rawOffset, dataBytes, description, isFinal) {
-  if (!ctx.state.midiOut) return;
-  const sig = Array.isArray(dataBytes) ? dataBytes.join(',') : String(dataBytes);
-  const entry = dt1Throttle.get(key) || { lastSentAt: 0, lastSig: null, timer: null };
-  const now = performance.now();
-  if (entry.timer) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
-  if (isFinal) {
-    if (entry.lastSig !== sig) {
-      transmitDt1Now(ctx, rawOffset, dataBytes, description);
-      entry.lastSentAt = now;
-      entry.lastSig = sig;
-    }
-    dt1Throttle.set(key, entry);
-    return;
-  }
-  const elapsed = now - entry.lastSentAt;
-  if (elapsed >= 22 && entry.lastSig !== sig) {
-    transmitDt1Now(ctx, rawOffset, dataBytes, description);
-    entry.lastSentAt = now;
-    entry.lastSig = sig;
-  } else {
-    entry.timer = setTimeout(() => {
-      entry.timer = null;
-      transmitDt1Now(ctx, rawOffset, dataBytes, description);
-      entry.lastSentAt = performance.now();
-      entry.lastSig = sig;
-    }, Math.max(5, 22 - elapsed));
-  }
-  dt1Throttle.set(key, entry);
-}
-
 // ==================== HERO STATUS PILLS & DEEP SUMMARY ====================
-function renderStatusPills(ctx, container, pills) {
-  if (!container) return;
-  container.innerHTML = '';
-  for (const pill of pills) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `status-pill${pill.tone === 'cyan' ? ' tone-cyan' : ''}`;
-    btn.textContent = pill.label;
-    btn.title = pill.title || `Open Deep Dive (${pill.label})`;
-    btn.addEventListener('click', () => ctx.openDeepDiveTab(pill.tab));
-    container.appendChild(btn);
-  }
-}
-
 function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
   const velOn = getParamValue(active, PARAM_BY_KEY.get('velsw')) === 1;
   const velCount = countActiveModAssigns(active, 'velocity');
@@ -203,7 +119,7 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
       title: 'Ribbon Assign modulation depths in Deep Dive',
     });
   }
-  renderStatusPills(ctx, dom.pillsVoice, pills);
+  ctx.renderStatusPills(dom.pillsVoice, pills);
 
   if (dom.tabBtnVel) {
     dom.tabBtnVel.textContent = velCount > 0 ? `Velocity Assign (${velCount})` : 'Velocity Assign (40 Targets)';
@@ -256,25 +172,13 @@ function buildModAssignGrid(ctx, kind, container, storeArr) {
     input.max = String(t.maxAbs);
     input.step = '1';
 
+    const paramKey = modAssignParamKey(kind, i);
     const onEdit = (isFinal) => {
       if (ctx.state.comparingOriginal) {
-        syncModAssignGrid(ctx.displayedPatch(), kind, storeArr);
+        syncModAssignRow(ctx.displayedPatch(), kind, i, storeArr[i]);
         return;
       }
-      const res = setModAssignDepth(ctx.state.patch, kind, i, input.value);
-      const pct = ((res.value + t.maxAbs) / (t.maxAbs * 2)) * 100;
-      input.style.setProperty('--pct', `${pct}%`);
-      valSpan.textContent = res.value > 0 ? `+${res.value}` : String(res.value);
-      ctx.markScratchChanged();
-      refreshHeroPillsAndSummary(ctx);
-      scheduleDt1Edit(
-        ctx,
-        `${kind}:${i}`,
-        res.byteIndex,
-        [res.msb, res.lsb],
-        `DT1 ${kind === 'ribbon' ? 'Ribbon' : 'Vel'} → ${t.name} = ${valSpan.textContent}`,
-        isFinal
-      );
+      ctx.onParamEdit(paramKey, Number(input.value), { isFinal });
     };
     input.addEventListener('input', () => onEdit(false));
     input.addEventListener('change', () => onEdit(true));
@@ -286,24 +190,28 @@ function buildModAssignGrid(ctx, kind, container, storeArr) {
 
     row.append(labelRow, input);
     container.appendChild(row);
-    storeArr.push({ input, valSpan, maxAbs: t.maxAbs });
+    storeArr.push({ input, valSpan, maxAbs: t.maxAbs, paramKey });
   }
+}
+
+function syncModAssignRow(active, kind, idx, ui) {
+  if (!ui) return;
+  const v = getParamValue(active, ui.paramKey);
+  ui.input.value = String(v);
+  ui.input.style.setProperty('--pct', `${((v + ui.maxAbs) / (ui.maxAbs * 2)) * 100}%`);
+  ui.valSpan.textContent = v > 0 ? `+${v}` : String(v);
 }
 
 function syncModAssignGrid(active, kind, storeArr) {
   for (let i = 0; i < storeArr.length; i++) {
-    const ui = storeArr[i];
-    const v = getModAssignDepth(active, kind, i);
-    ui.input.value = String(v);
-    ui.input.style.setProperty('--pct', `${((v + ui.maxAbs) / (ui.maxAbs * 2)) * 100}%`);
-    ui.valSpan.textContent = v > 0 ? `+${v}` : String(v);
+    syncModAssignRow(active, kind, i, storeArr[i]);
   }
 }
 
 function resetModAssignKind(ctx, kind) {
   if (ctx.state.comparingOriginal) return;
   for (let i = 0; i < MOD_ASSIGN_TARGETS.length; i++) {
-    setModAssignDepth(ctx.state.patch, kind, i, 0);
+    setParamValue(ctx.state.patch, modAssignParamKey(kind, i), 0);
   }
   syncModAssignGrid(ctx.state.patch, kind, kind === 'ribbon' ? ribAssignUi : velAssignUi);
   refreshHeroPillsAndSummary(ctx);
@@ -319,7 +227,7 @@ function applyIncomingParamByte(ctx, byteIdx, rawVal, sourceTag) {
 
   const patch = ctx.state.patch;
   const p = PARAM_BY_BYTE.get(byteIdx);
-  if (p) {
+  if (p && !p.customUi) {
     const clamped = Math.max(p.min, Math.min(p.max, rawVal & 0x7f));
     patch.bytes[byteIdx] = clamped;
     ctx.paramControls.deleteStash(p.key);
@@ -354,7 +262,7 @@ function applyIncomingDt1Payload(ctx, startOffset, payload) {
     const v = payload[i] & 0x7f;
     patch.bytes[off] = v;
     const p = PARAM_BY_BYTE.get(off);
-    if (p) {
+    if (p && !p.customUi) {
       const clamped = Math.max(p.min, Math.min(p.max, v));
       patch.bytes[off] = clamped;
       ctx.paramControls.deleteStash(p.key);
@@ -587,85 +495,20 @@ const engine = createEditorEngine({
 
   bankStore: {
     module: bankStoreMod,
-    getSlotKeys: () => SLOT_KEYS,
-    getSlot: (bank, i) => bank.slots[i],
-    setSlot: (bank, i, slot) => { bank.slots[i] = slot; },
-    makeBlankSlot: (i) => createEmptySlot(i, null),
-    getSlotPatch: (slot) => slot.patch,
-    setSlotPatch: (slot, patch) => { slot.patch = patch; },
-    getSyxExportInfo: (bank, bytes) => {
-      const g = getGroupInfo(bank.groupId);
-      const filename = `${sanitizeFilename(bank.name.replace(/\.json$/i, ''))}-${g.shortLabel}.syx`;
-      return {
-        filename,
-        statusMessage: `Exported JP-8000 SysEx group (${bytes.length} bytes) -> ${filename}`,
-      };
-    },
   },
 
-  addressing: {
-    ranges: RAM_GROUPS,
-    getRangeInfo: (bank) => getGroupInfo(bank?.groupId ?? 0),
-    getSlotMeta: (bank, i) => {
-      const addr = slotToHardwareAddress(bank.groupId, i);
-      return { numText: addr.code, archiveNumText: addr.code, code: addr.code, addr };
-    },
-    isWritableOrigin,
-    formatOriginCode: (o) => formatSlotCode(o.patchIdx),
-    formatOriginLed: (o) =>
-      isWritableOrigin(o)
-        ? { digits: formatSlotCode(o.patchIdx), badge: 'USR', badgeClass: 'ram' }
-        : { digits: activePart === 'lower' ? 'LOW' : 'UPR', badge: o?.kind === 'editbuf' ? 'BUF' : 'SCR', badgeClass: 'rom' },
-    originToAddress: (o) => ({ patchIdx: o.patchIdx }),
-    originToGroupSlotKey: (bank, o) => {
-      const idx = findGroupSlotIndex(bank, o.patchIdx);
-      return idx >= 0 ? idx : null;
-    },
-    addressToGroupSlotKey: (bank, addr) => {
-      const idx = findGroupSlotIndex(bank, addr.patchIdx);
-      return idx >= 0 ? idx : null;
-    },
-    addressToOrigin: (addr, name) => {
-      const code = formatSlotCode(addr.patchIdx);
-      return {
-        kind: 'ram',
-        patchIdx: addr.patchIdx,
-        label: name ? `${code} · ${name}` : code,
-      };
-    },
-    makeNonRamOrigin: (kind, label) => ({ kind, patchIdx: null, label }),
-    getDefaultInitialOrigin: (bank) => {
-      const addr0 = slotToHardwareAddress(bank.groupId, 0);
-      const s0 = bank.slots[0];
-      const name0 = s0.name || s0.patch.name;
-      return {
-        patch: s0.patch,
-        origin: {
-          kind: 'ram',
-          patchIdx: addr0.patchIdx,
-          label: name0 ? `${addr0.code} · ${name0}` : addr0.code,
-        },
-      };
-    },
-  },
+  memory,
 
   patch: {
+    normalizeHardwareName,
     createDefault: () => createInitPatch('saw'),
     clone: clonePatch,
-    isModified: (patch, cleanPatch) => {
-      if ((patch.name || '') !== (cleanPatch.name || '')) return true;
-      for (let i = 0; i < PATCH_DATA_LEN; i++) {
-        if (patch.bytes[i] !== cleanPatch.bytes[i]) return true;
-      }
-      return false;
-    },
-    getName: (patch) => patch.name || '',
     setName: (patch, name) => {
       patch.name = name;
       writeNameToBytes(patch.bytes, name || 'Init');
     },
     encodeSingleSyx: (patch, origin) => {
-      const idx = isWritableOrigin(origin) ? origin.patchIdx : 0;
+      const idx = memory.isWritableOrigin(origin) ? origin.id : 0;
       const bytes = encodePatchSysEx(patch, idx, { deviceId: getActiveDeviceId(), toEditBuffer: false });
       const slug = sanitizeFilename(patch.name || 'jp8000-patch');
       return { bytes, filename: `jp8000-${formatSlotCode(idx)}-${slug}.syx` };
@@ -681,40 +524,22 @@ const engine = createEditorEngine({
         byteCountText: `${bytes.length} bytes (2 pkts)`,
       };
     },
-    onSingleSyxImported: (decoded, fileName) => {
-      const p = clonePatch(decoded.patch);
-      return {
-        patch: p,
-        origin: {
-          kind: 'file',
-          patchIdx: null,
-          label: `${fileName.slice(0, 22)}${p.name ? ' · ' + p.name : ''}`,
-        },
-        statusMsg: `Imported "${p.name || fileName}" into Scratch`,
-      };
-    },
   },
 
   params: {
     list: PARAMETERS,
-    getId: (p) => p.key,
-    getDomId: (_p, key) => `param-${key}`,
-    getContainer: (p) => document.getElementById(p.container),
     getBadgeText: (p) => `${p.byte.toString(16).toUpperCase().padStart(2, '0')}H`,
     getTooltip: (p, { isSlider }) =>
       `Offset ${p.byte.toString(16).toUpperCase().padStart(2, '0')}H${p.cc !== undefined ? ` (CC ${p.cc})` : ''}: ${p.name}${p.hint ? ' — ' + p.hint : ''}${isSlider ? ' · Double-click to reset' : ''}`,
     formatValue: formatParamValue,
-    getDefaultValue: (p, defPatch) => getParamValue(defPatch, p),
-    getValue: (patch, key) => getParamValue(patch, PARAM_BY_KEY.get(key)),
-    setValue: (patch, key, rawVal) => {
-      const def = PARAM_BY_KEY.get(key);
-      if (!def) return null;
-      const prevVal = getParamValue(patch, def);
-      const value = setParamValue(patch, def, rawVal);
-      updateActiveIndicators(patch);
-      return { value, changed: prevVal !== value };
-    },
+    getValue: getParamValue,
+    setValue: setParamValue,
     onAfterEdit: (ctx, key) => {
+      const def = PARAM_BY_KEY.get(key);
+      if (def?.modAssignKind) {
+        const arr = def.modAssignKind === 'ribbon' ? ribAssignUi : velAssignUi;
+        syncModAssignRow(ctx.displayedPatch(), def.modAssignKind, def.modAssignIdx, arr[def.modAssignIdx]);
+      }
       if (COMPANION_DISPLAY[key]) {
         const ck = COMPANION_DISPLAY[key];
         ctx.paramControls.syncOne(ck, getParamValue(ctx.state.patch, PARAM_BY_KEY.get(ck)));
@@ -727,29 +552,8 @@ const engine = createEditorEngine({
   },
 
   envelopes: [
-    {
-      elementId: 'svg-env-amp',
-      max: 127,
-      color: '#4ade80',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('ampatk')),
-        getParamValue(p, PARAM_BY_KEY.get('ampdcy')),
-        getParamValue(p, PARAM_BY_KEY.get('ampsus')),
-        getParamValue(p, PARAM_BY_KEY.get('amprel')),
-      ],
-    },
-    {
-      elementId: 'svg-env-filt',
-      max: 127,
-      color: '#38bdf8',
-      getADSR: (p) => [
-        getParamValue(p, PARAM_BY_KEY.get('filtatk')),
-        getParamValue(p, PARAM_BY_KEY.get('filtdcy')),
-        getParamValue(p, PARAM_BY_KEY.get('filtsus')),
-        getParamValue(p, PARAM_BY_KEY.get('filtrel')),
-        getParamValue(p, PARAM_BY_KEY.get('filtenvdepth')) < 64,
-      ],
-    },
+    { elementId: 'svg-env-amp', max: 127, color: '#4ade80', keys: ['ampatk', 'ampdcy', 'ampsus', 'amprel'] },
+    { elementId: 'svg-env-filt', max: 127, color: '#38bdf8', keys: ['filtatk', 'filtdcy', 'filtsus', 'filtrel'], invertWhen: (_p, gv) => gv('filtenvdepth') < 64 },
   ],
 
   initTemplates: [
@@ -833,25 +637,24 @@ const engine = createEditorEngine({
     groupFetchRetries: 2,
     groupFetchRetryDelayMs: 220,
 
-    onConnectionChange: (_ctx, info) => {
+    onConnectionChange: (ctx, info) => {
       if (info.outChanged) {
-        clearDt1Throttle();
+        ctx.clearEditThrottle();
         cancelPendingLivePkt2();
       }
     },
 
-    onLiveParamEdit: (ctx, key, val, { isFinal, fromBadge }) => {
-      const def = PARAM_BY_KEY.get(key);
-      if (!def) return;
-      const rawVal = ctx.state.patch.bytes[def.byte] & 0x7f;
-      scheduleDt1Edit(
-        ctx,
-        `p:${def.key}`,
-        def.byte,
-        rawVal,
-        `DT1 ${activePart.toUpperCase()} ${def.name} = ${formatParamValue(def, val, ctx.state.patch)}`,
-        isFinal || fromBadge
-      );
+    encodeParamMessages: (_ctx, patchObj, param) => {
+      const msg = encodeParamMessages(patchObj, param, {
+        part: activePart,
+        deviceId: getActiveDeviceId(),
+      });
+      if (!msg) return null;
+      const val = getParamValue(patchObj, param);
+      return {
+        messages: msg,
+        description: `DT1 ${activePart.toUpperCase()} ${param.name} = ${formatParamValue(param, val, patchObj)}`,
+      };
     },
 
     sendLiveScratch: (ctx, patchObj, { label = '', quiet = false } = {}) => {
@@ -875,15 +678,14 @@ const engine = createEditorEngine({
         }
       }, 32);
       ctx.clearEditThrottle();
-      clearDt1Throttle();
       if (!quiet) ctx.setActionStatus(`Sent "${patchObj.name || 'patch'}" to JP-8000 ${tag}`, 'ok');
       return true;
     },
 
     storeSlotToHardware: (ctx, addr, hwPatch, { name, isEmpty, isGroupStore }) => {
-      if (addr.patchIdx < 0 || addr.patchIdx >= NUM_USER_PATCHES) return false;
-      const code = formatSlotCode(addr.patchIdx);
-      const [pkt1, pkt2] = encodePatchSysExPackets(hwPatch, addr.patchIdx, {
+      if (addr.id < 0 || addr.id >= NUM_USER_PATCHES) return false;
+      const code = formatSlotCode(addr.id);
+      const [pkt1, pkt2] = encodePatchSysExPackets(hwPatch, addr.id, {
         deviceId: getActiveDeviceId(),
         toEditBuffer: false,
       });
@@ -901,31 +703,21 @@ const engine = createEditorEngine({
       });
     },
 
-    requestSingleFetch: (ctx, { patchIdx }) => {
-      if (!ctx.ensureMidiOut()) return;
-      if (!ctx.state.midiIn) {
-        ctx.setActionStatus('Select a MIDI In port (JP-8000 MIDI OUT) to Fetch', 'error');
-        return;
-      }
-      const code = formatSlotCode(patchIdx);
-      ctx.sendRawMidi(encodeRequestPatch(patchIdx, getActiveDeviceId()), `RQ1 User Patch ${code}`);
-      ctx.setActionStatus(`Waiting for ${code} from JP-8000…`);
-      ctx.startPendingFetchTimer(code, 2500);
+    requestPatch: (ctx, { id: patchIdx, code }, { isGroupFetch }) => {
+      const lbl = code || formatSlotCode(patchIdx);
+      ctx.sendRawMidi(
+        encodeRequestPatch(patchIdx, getActiveDeviceId()),
+        isGroupFetch ? `Group Fetch RQ1 ${lbl}` : `RQ1 User Patch ${lbl}`
+      );
     },
 
-    requestEditBufferFetch: (ctx) => {
-      if (!ctx.ensureMidiOut()) return;
-      if (!ctx.state.midiIn) {
-        ctx.setActionStatus('Select a MIDI In port (JP-8000 MIDI OUT) to Fetch Edit Buffer', 'error');
-        return;
-      }
+    requestEditBuffer: (ctx) => {
       const tag = activePart === 'lower' ? 'Temp Lower' : 'Temp Upper';
       ctx.sendRawMidi(encodeRequestEditBuffer(activePart, getActiveDeviceId()), `RQ1 ${tag} Edit Buffer`);
-      ctx.setActionStatus(`Waiting for ${tag} Edit Buffer from JP-8000…`);
-      ctx.startPendingFetchTimer(`${tag} Edit Buffer`, 2500);
+      return `${tag} Edit Buffer`;
     },
 
-    selectOnSynth: (ctx, { patchIdx }) => {
+    selectOnSynth: (ctx, { id: patchIdx }) => {
       const msgs = encodeBankAndProgramChange(ctx.state.channel, patchIdx, { preset: false });
       ctx.sendRawMidi(msgs[0], 'Bank Select MSB CC0 = 80 (User)');
       ctx.sendRawMidi(msgs[1], 'Bank Select LSB CC32 = 0');
@@ -933,15 +725,8 @@ const engine = createEditorEngine({
       ctx.setActionStatus(`Selected U:${formatSlotCode(patchIdx)} on JP-8000 (Scratch unchanged)`, 'ok');
     },
 
-    requestGroupSlot: (ctx, addr) => {
-      ctx.sendRawMidi(
-        encodeRequestPatch(addr.patchIdx, getActiveDeviceId()),
-        `Group Fetch RQ1 ${addr.code}`
-      );
-    },
-
     matchGroupFetchReply: (decoded, addr) =>
-      Boolean(decoded && !decoded.isEditBuffer && decoded.patchIdx === addr.patchIdx),
+      Boolean(decoded && !decoded.isEditBuffer && decoded.patchIdx === addr.id),
 
     extractFetchedSlot: (decoded, addr) => ({
       empty: false,
@@ -986,8 +771,8 @@ const engine = createEditorEngine({
           if (ctx.resolveGroupFetch(decoded)) return;
 
           const origin = isEditBuffer
-            ? { kind: 'editbuf', patchIdx: null, label: `${tag}${patch.name ? ' · ' + patch.name : ''}` }
-            : { kind: 'ram', patchIdx: loc.patchIdx, label: `${code}${patch.name ? ' · ' + patch.name : ''}` };
+            ? memory.makeNonSlotOrigin('editbuf', `${tag}${patch.name ? ' · ' + patch.name : ''}`)
+            : memory.makeSlotOrigin(loc.patchIdx, patch.name);
 
           ctx.handleFetchedPatch({
             patch,
@@ -1049,40 +834,6 @@ const engine = createEditorEngine({
     },
   },
 
-  dialogs: {
-    populateStaticSelects: () => {
-      dom.storeSlotSelect = document.getElementById('store-slot-select');
-      dom.fetchPresetSelect = document.getElementById('fetch-preset-select');
-
-      for (let i = 0; i < NUM_USER_PATCHES; i++) {
-        const code = formatSlotCode(i);
-        const label = `U:${code} (Bank ${i < 64 ? 'A' : 'B'})`;
-        const opt1 = document.createElement('option');
-        opt1.value = String(i);
-        opt1.textContent = label;
-        dom.storeSlotSelect.appendChild(opt1);
-
-        const opt2 = document.createElement('option');
-        opt2.value = String(i);
-        opt2.textContent = label;
-        dom.fetchPresetSelect.appendChild(opt2);
-      }
-    },
-    prepareStoreDialog: (ctx) => {
-      dom.storeSlotSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.patchIdx : 0);
-    },
-    readStoreDialogTarget: () => ({
-      addr: { patchIdx: Number(dom.storeSlotSelect.value) || 0 },
-    }),
-    prepareFetchDialog: (ctx) => {
-      dom.fetchPresetSelect.value = String(isWritableOrigin(ctx.state.origin) ? ctx.state.origin.patchIdx : 0);
-    },
-    readFetchDialogTarget: () => {
-      const patchIdx = Number(dom.fetchPresetSelect.value) || 0;
-      return { patchIdx, label: formatSlotCode(patchIdx) };
-    },
-  },
-
   ui: {
     buildCustomControls: (ctx) => {
       bindCustomDom();
@@ -1093,6 +844,7 @@ const engine = createEditorEngine({
       dom.btnResetRib?.addEventListener('click', () => resetModAssignKind(ctx, 'ribbon'));
       dom.btnPartToggle?.addEventListener('click', () => {
         activePart = activePart === 'upper' ? 'lower' : 'upper';
+        ctx.clearEditThrottle();
         dom.btnPartToggle.textContent = activePart === 'lower' ? 'Part: Lower' : 'Part: Upper';
         ctx.refreshSysExPreview();
         ctx.setActionStatus(

@@ -281,8 +281,9 @@ export const PARAMETERS = [
   },
   {
     key: 'vcfEnvAmt', name: 'VCF Envelope Amount', shortName: 'Env Amount',
-    offset: 23, kind: 'u16', ccMsb: 17, ccLsb: 89, min: 0, max: MAX_14BIT, def: 3276,
-    type: 'slider', section: 'filter', group: 'core', formatValue: formatDisplay999,
+    offset: 23, kind: 'u16', ccMsb: 17, ccLsb: 89, min: 0, max: MAX_14BIT, def: 8192,
+    type: 'slider', section: 'filter', group: 'core', bipolar: true, formatValue: formatBipolar999,
+    hint: 'Center (500) = 0; left inverts filter envelope (−500), right opens filter (+500)',
   },
   {
     key: 'vcfKeyTrack', name: 'VCF Keyboard Tracking', shortName: 'Key Track',
@@ -479,17 +480,42 @@ export const PARAM_BY_CC_LSB = new Map();
 export const PARAM_BY_CC_STEP = new Map();
 
 for (const p of PARAMETERS) {
+  p.transport = 'cc';
+  p.wireKey = typeof p.ccMsb === 'number' ? `cc:${p.ccMsb}` : `cc:${p.cc}`;
   if (typeof p.ccMsb === 'number') PARAM_BY_CC_MSB.set(p.ccMsb, p);
   if (typeof p.ccLsb === 'number') PARAM_BY_CC_LSB.set(p.ccLsb, p);
   if (typeof p.cc === 'number') PARAM_BY_CC_STEP.set(p.cc, p);
 }
 
 export function clampParam(key, value) {
-  const p = PARAM_BY_KEY.get(key);
+  const p = typeof key === 'object' && key !== null ? key : PARAM_BY_KEY.get(key);
   if (!p) return 0;
   const n = Math.round(Number(value));
   if (!Number.isFinite(n)) return p.def;
   return Math.max(p.min, Math.min(p.max, n));
+}
+
+export function getParamValue(patch, param) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return undefined;
+  return patch?.params?.[p.key] ?? p.def;
+}
+
+export function setParamValue(patch, param, rawVal) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p || !patch) return undefined;
+  const value = clampParam(p, rawVal);
+  if (!patch.params) patch.params = {};
+  patch.params[p.key] = value;
+  return value;
+}
+
+export function formatParamValue(param, val) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p) return String(val ?? '');
+  if (p.formatValue) return p.formatValue(val);
+  if (p.options) return p.options[val] ?? String(val);
+  return String(val);
 }
 
 // ==================== HARDWARE NAME & EXTRA DATA ====================
@@ -537,7 +563,7 @@ export function createInitPatch(template = 'saw') {
       freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
       freqB: 4096, fineB: 8192, volB: 0, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
       noise: 0, glide: 0, detune: 1638, unison: 0,
-      vcfCutoff: 14745, vcfReso: 1200, vcfEnvAmt: 2600, vcfKeyTrack: 1,
+      vcfCutoff: 14745, vcfReso: 1200, vcfEnvAmt: 8192, vcfKeyTrack: 1,
       vcfAttack: 0, vcfDecay: 5200, vcfSustain: 9000, vcfRelease: 3600,
       vcaAttack: 0, vcaDecay: 4800, vcaSustain: 13107, vcaRelease: 3200,
       vcaVel: 4096, vcfVel: 2800,
@@ -548,7 +574,7 @@ export function createInitPatch(template = 'saw') {
       freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
       freqB: 4096, fineB: 8650, volB: 12400, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
       noise: 0, glide: 0, detune: 2200, unison: 0, voiceSpread: 1,
-      vcfCutoff: 6400, vcfReso: 3400, vcfEnvAmt: 11200, vcfKeyTrack: 1,
+      vcfCutoff: 6400, vcfReso: 3400, vcfEnvAmt: 13200, vcfKeyTrack: 1,
       vcfAttack: 1450, vcfDecay: 6400, vcfSustain: 6200, vcfRelease: 4800,
       vcaAttack: 900, vcaDecay: 5800, vcaSustain: 12400, vcaRelease: 4600,
       vcaVel: 5200, vcfVel: 6200,
@@ -561,7 +587,7 @@ export function createInitPatch(template = 'saw') {
       freqB: 4096, fineB: 8700, volB: 11500, pwB: 9600, sawB: 0, triB: 0, sqrB: 1, sync: 0,
       noise: 0, glide: 0, detune: 2800, unison: 0, voiceSpread: 1,
       lfoFreq: 2600, lfoAmt: 4200, lfoShape: 1, lfoTarget: 0, lfoDestPW: 1, lfoSpeed: 0,
-      vcfCutoff: 5800, vcfReso: 2600, vcfEnvAmt: 6800, vcfKeyTrack: 1,
+      vcfCutoff: 5800, vcfReso: 2600, vcfEnvAmt: 11200, vcfKeyTrack: 1,
       vcfAttack: 7400, vcfDecay: 8600, vcfSustain: 9200, vcfRelease: 9200,
       vcaAttack: 6800, vcaDecay: 7200, vcaSustain: 13800, vcaRelease: 9600,
       feSpeed: 1, aeSpeed: 1,
@@ -985,6 +1011,17 @@ export function encodeParamCCs(channel, key, value) {
   }
 
   return [];
+}
+
+/**
+ * Widget-agnostic, patch-explicit parameter encoder for live edits & parameter-only Resend.
+ * Returns an array of 1 or 2 3-byte MIDI CC Uint8Arrays (pure CC, zero SysEx).
+ */
+export function encodeParamMessages(patch, param, { channel = 1 } = {}) {
+  const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!p || !patch) return null;
+  const msgs = encodeParamCCs(channel, p.key, getParamValue(patch, p));
+  return msgs.length > 0 ? msgs : null;
 }
 
 /**

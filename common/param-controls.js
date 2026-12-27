@@ -84,7 +84,7 @@ export function createParamControls({
 
   function build() {
     for (const p of parameters) {
-      if (p.inlineWithSlider) continue;
+      if (p.inlineWithSlider || p.customUi) continue;
       const container = getContainer(p);
       if (!container) continue;
 
@@ -122,7 +122,7 @@ export function createParamControls({
         const input = document.createElement('input');
         input.type = 'range';
         input.className = 'max-slider';
-        if (p.bipolar) input.classList.add('bipolar');
+        if (p.bipolar || p.signed) input.classList.add('bipolar');
         input.id = domId;
         input.min = String(p.min);
         input.max = String(p.max);
@@ -365,6 +365,7 @@ export function createParamControls({
   function syncAll(getDisplayVal) {
     for (const p of parameters) {
       const id = getId(p);
+      if (!updaters.has(id)) continue;
       const val = getDisplayVal
         ? getDisplayVal(id)
         : isComparing()

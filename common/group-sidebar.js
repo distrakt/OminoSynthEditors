@@ -39,7 +39,10 @@ export function createGroupSidebar(config) {
     supportsStoreToRange = true,
   } = config;
 
+  let transferSlotKey = null;
+
   function beginInlineRename(entry, nameSpan) {
+    if (state.bankTransferActive) return;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'slot-name-input';
@@ -98,9 +101,6 @@ export function createGroupSidebar(config) {
     if (elements.bankSlotCount) {
       elements.bankSlotCount.textContent = `${populated} / ${entries.length}`;
     }
-    if (elements.archiveCount) {
-      elements.archiveCount.textContent = String(state.archives?.length ?? 0);
-    }
     onUpdateFileStatus?.();
     if (elements.btnPasteSlot) {
       elements.btnPasteSlot.disabled = !state.copiedSlot;
@@ -136,14 +136,17 @@ export function createGroupSidebar(config) {
     const activeKey = getActiveSlotKey(bank);
     const activeEntry = activeKey !== null ? entries.find((e) => e.key === activeKey) || null : null;
     if (elements.btnClearSlot) {
-      elements.btnClearSlot.disabled = !activeEntry || activeEntry.empty;
+      elements.btnClearSlot.disabled = Boolean(state.bankTransferActive) || !activeEntry || activeEntry.empty;
     }
     let dragSourceKey = null;
+    const prevScrollTop = elements.bankSlotList.scrollTop || 0;
     elements.bankSlotList.innerHTML = '';
 
     for (const entry of entries) {
       const isActive = activeKey !== null && entry.key === activeKey;
       const isActiveDirty = isActive && Boolean(state.scratchDirty);
+      const isTransferringRow =
+        Boolean(state.bankTransferActive) && transferSlotKey !== null && entry.key === transferSlotKey;
       const needsClear = Boolean(entry.empty && (entry.synthNeedsClear ?? entry.slot?.synthNeedsClear));
       const code = entry.code;
 
@@ -154,10 +157,10 @@ export function createGroupSidebar(config) {
       else if (needsClear) rowNotes.push(`Cleared — not yet stored to ${synthName} slot`);
 
       const row = document.createElement('div');
-      row.className = `bank-slot-row${isActive ? ' active' : ''}${entry.empty ? ' empty' : ''}`;
+      row.className = `bank-slot-row${isActive ? ' active' : ''}${entry.empty ? ' empty' : ''}${isTransferringRow ? ' transfer-active' : ''}`;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', isActive ? 'true' : 'false');
-      row.draggable = true;
+      row.draggable = !state.bankTransferActive;
       row.title =
         `${code} — click to load, double-click to rename, drag to swap` +
         (rowNotes.length > 0 ? ` · ${rowNotes.join(' · ')}` : '');
@@ -260,12 +263,19 @@ export function createGroupSidebar(config) {
       metaEl.append(renameBtn, dotsWrap);
       row.append(numEl, nameEl, metaEl);
 
-      row.addEventListener('click', () => onSelectSlot(entry.key));
+      row.addEventListener('click', () => {
+        if (state.bankTransferActive) return;
+        onSelectSlot(entry.key);
+      });
       row.addEventListener('dblclick', (e) => {
         e.stopPropagation();
         beginInlineRename(entry, nameEl);
       });
       row.addEventListener('dragstart', (e) => {
+        if (state.bankTransferActive) {
+          e.preventDefault();
+          return;
+        }
         dragSourceKey = entry.key;
         row.classList.add('dragging');
         e.dataTransfer.effectAllowed = 'move';
@@ -277,11 +287,13 @@ export function createGroupSidebar(config) {
         elements.bankSlotList.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
       });
       row.addEventListener('dragover', (e) => {
+        if (state.bankTransferActive) return;
         e.preventDefault();
         if (dragSourceKey !== null && dragSourceKey !== entry.key) row.classList.add('drag-over');
       });
       row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
       row.addEventListener('drop', (e) => {
+        if (state.bankTransferActive) return;
         e.preventDefault();
         row.classList.remove('drag-over');
         const rawFrom = dragSourceKey ?? Number(e.dataTransfer.getData('text/plain'));
@@ -292,15 +304,20 @@ export function createGroupSidebar(config) {
 
       elements.bankSlotList.appendChild(row);
     }
+    if (prevScrollTop) elements.bankSlotList.scrollTop = prevScrollTop;
   }
 
-  function setTransferProgress(active, pct = 0, text = '', { mode = 'store' } = {}) {
+  function setTransferProgress(active, pct = 0, text = '', { mode = 'store', slotKey = null } = {}) {
     state.bankTransferActive = active;
+    transferSlotKey = active ? slotKey : null;
     elements.bankSynthStrip?.classList.toggle('transferring', active);
+    elements.bankSlotList?.classList.toggle('transferring', active);
     elements.bankSynthStripText?.classList.toggle('hidden', active);
     elements.bankProgressText?.classList.toggle('hidden', !active);
     if (elements.bankProgressBar) elements.bankProgressBar.style.width = active ? `${pct}%` : '0%';
     if (elements.bankProgressText) elements.bankProgressText.textContent = text;
+    if (elements.ramGroupSelect) elements.ramGroupSelect.disabled = active;
+    if (elements.btnClearSlot && active) elements.btnClearSlot.disabled = true;
 
     if (mode === 'fetch') {
       if (elements.btnSendBank) elements.btnSendBank.disabled = active;
@@ -325,6 +342,7 @@ export function createGroupSidebar(config) {
 
     if (onClearSlot) {
       elements.btnClearSlot?.addEventListener('click', async () => {
+        if (state.bankTransferActive) return;
         const bank = getWorkingBank();
         if (!bank) return;
         const activeKey = getActiveSlotKey(bank);

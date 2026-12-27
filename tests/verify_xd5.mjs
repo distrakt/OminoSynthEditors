@@ -133,6 +133,12 @@ assert(fixOnMsg[6] === 23 && fixOnMsg[7] === 0x00 && fixOnMsg[8] === 0, '10H Fix
 const fixOffMsg = encodeParamSysEx(1, PARAM_BY_KEY.get('s1keytrack'), 0);
 assert(fixOffMsg[6] === 23 && fixOffMsg[7] === 0x00 && fixOffMsg[8] === 1, '10H Fixed Key OFF must send raw 1');
 
+// Hardware-verified 10H Filter 1/2 sub2 addressing: F1 = ss=0 (00H), F2 = ss=2 (04H)
+const f1CutMsg = encodeParamSysEx(1, PARAM_BY_KEY.get('f1cutoff'), 22);
+const f2CutMsg = encodeParamSysEx(1, PARAM_BY_KEY.get('f2cutoff'), 22);
+assert(f1CutMsg[6] === 35 && f1CutMsg[7] === 0x00 && f1CutMsg[8] === 22, '10H F1 Cutoff must use sub2=00H');
+assert(f2CutMsg[6] === 35 && f2CutMsg[7] === 0x04 && f2CutMsg[8] === 22, '10H F2 Cutoff must use sub2=04H (ss=2)');
+
 // 5. Verify 104B 20H SysEx round-trip, 9B 00H request, PC, and 40H..43H ACK
 for (const tpl of ['kick', 'snare', 'perc']) {
   const tp = createInitPatch(tpl);

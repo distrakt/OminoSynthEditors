@@ -546,6 +546,8 @@ function buildFilterParams(f) {
   const envContainer = isHero ? 'ctrl-dcf1-env' : 'ctrl-dd-dcf2-env';
   const extraContainer = isHero ? 'ctrl-dd-dcf1-extra' : 'ctrl-dd-dcf2';
   const extraTimeContainer = isHero ? 'ctrl-dd-dcf1-extra' : 'ctrl-dd-dcf2-env';
+  // Kawai 10H sub2 ss uses source-pair addressing (ss=0/1 -> F1 [00H/02H], ss=2/3 -> F2 [04H/06H])
+  const subIdx = f * 2;
 
   return [
     {
@@ -554,7 +556,7 @@ function buildFilterParams(f) {
       shortName: 'Cutoff',
       byte: 102 + f,
       paramNo: 55,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       control: 'slider',
@@ -569,7 +571,7 @@ function buildFilterParams(f) {
       mask: 0x07,
       shift: 0,
       paramNo: 56,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 7,
       control: 'slider',
@@ -583,7 +585,7 @@ function buildFilterParams(f) {
       shortName: 'Env Depth',
       byte: 112 + f,
       paramNo: 61,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -598,7 +600,7 @@ function buildFilterParams(f) {
       shortName: 'Vel → Cutoff',
       byte: 106 + f,
       paramNo: 58,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -615,7 +617,7 @@ function buildFilterParams(f) {
       mask: 0x08,
       shift: 3,
       paramNo: 57,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 1,
       control: 'toggle',
@@ -629,7 +631,7 @@ function buildFilterParams(f) {
       shortName: 'Attack',
       byte: 116 + f,
       paramNo: 63,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       control: 'slider',
@@ -642,7 +644,7 @@ function buildFilterParams(f) {
       shortName: 'Decay',
       byte: 118 + f,
       paramNo: 64,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       control: 'slider',
@@ -655,7 +657,7 @@ function buildFilterParams(f) {
       shortName: 'Sustain',
       byte: 120 + f,
       paramNo: 65,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       control: 'slider',
@@ -668,7 +670,7 @@ function buildFilterParams(f) {
       shortName: 'Release',
       byte: 122 + f,
       paramNo: 66,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       control: 'slider',
@@ -681,7 +683,7 @@ function buildFilterParams(f) {
       shortName: 'Vel → Env',
       byte: 114 + f,
       paramNo: 62,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -697,7 +699,7 @@ function buildFilterParams(f) {
       shortName: 'Pres → Cutoff',
       byte: 108 + f,
       paramNo: 59,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -712,7 +714,7 @@ function buildFilterParams(f) {
       shortName: 'KS → Cutoff',
       byte: 110 + f,
       paramNo: 60,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -727,7 +729,7 @@ function buildFilterParams(f) {
       shortName: 'On Vel → Time',
       byte: 124 + f,
       paramNo: 67,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -742,7 +744,7 @@ function buildFilterParams(f) {
       shortName: 'Off Vel → Time',
       byte: 126 + f,
       paramNo: 68,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -757,7 +759,7 @@ function buildFilterParams(f) {
       shortName: 'KS → Time',
       byte: 128 + f,
       paramNo: 69,
-      subIdx: f,
+      subIdx,
       min: 0,
       max: 100,
       bipolar: true,
@@ -785,7 +787,7 @@ export const PARAMETERS = [
     control: 'segmented',
     options: SOURCE_MODES,
     container: 'ctrl-voice',
-    hint: 'Normal (2 Src / 16v -> DCF1), Twin (2 Src / 8v -> DCF1+DCF2), Double (4 Src / 8v -> DCF1+DCF2)',
+    hint: 'Normal:S1+S2→F1 16voice,\nTwin:(S1+S2→F1)+(S3+S4→F2) 8voice,\nDouble:S1+S2+S3+S4→F1→F1 8voice',
   },
   {
     key: 'polymode',
@@ -1145,6 +1147,16 @@ export const PARAMETERS = [
   },
 ];
 
+for (const p of PARAMETERS) {
+  if (p.paramNo === null || p.paramNo === undefined) {
+    p.transport = 'dump-only';
+    p.wireKey = `dump:b${p.byte}`;
+  } else {
+    p.transport = 'param-sysex';
+    p.wireKey = `p:${p.paramNo}:${p.subIdx ?? 0}`;
+  }
+}
+
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
 
 // ==================== PARAMETER VALUE CODEC ====================
@@ -1369,6 +1381,19 @@ export function encodeParamSysEx(patch, param, channel = 1) {
     val & 0x7f,
     0xf7,
   ]);
+}
+
+/**
+ * Widget-agnostic, patch-explicit parameter encoder for live edits & parameter-only Resend.
+ * Returns a 10-byte 10H Parameter Send frame for addressable params, or null for dump-only params
+ * (s14 source mutes) unless allowDumpFallback is explicitly true.
+ */
+export function encodeParamMessages(patch, param, { channel = 1, allowDumpFallback = false } = {}) {
+  if (!param) return null;
+  if (param.transport === 'dump-only' || param.paramNo === null || param.paramNo === undefined) {
+    return allowDumpFallback ? encodePatchSysEx(patch, 0, 0, { channel, toEditBuffer: true }) : null;
+  }
+  return encodeParamSysEx(patch, param, channel);
 }
 
 /**

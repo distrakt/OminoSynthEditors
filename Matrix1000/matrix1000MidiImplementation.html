@@ -68,7 +68,7 @@
 <pre class="wire"><span class="cm">1) Request Single Patch (Host -&gt; M1000, 7 bytes) — num = 00..99 in locked bank</span>
 <span class="hi">F0 10 06 04 01</span> &lt;num&gt; <span class="hi">F7</span>
 
-<span class="cm">2) Request Edit Buffer (Host -&gt; M1000, 7 bytes)</span>
+<span class="cm">2) Request Edit Buffer (Host -&gt; M1000, 7 bytes) — hardware replies with 01H &lt;front-panel patch&gt; (see Section 7)</span>
 <span class="hi">F0 10 06 04 04 00 F7</span>
 
 <span class="cm">3) Single Patch Dump to RAM Slot (Host &lt;-&gt; M1000, 275 bytes) — num = 00..99 in locked bank</span>
@@ -101,7 +101,7 @@ checksum = (sum(raw[0..133]) &amp; 0xFF) &amp; 0x7F</pre>
 <div class="table-wrap"><table class="spec-table">
   <thead><tr><th>Offsets</th><th>Size</th><th>Contents &amp; Encoding</th></tr></thead>
   <tbody>
-    <tr><td class="mono">0 .. 7</td><td class="mono">8 B</td><td><strong>Patch Name</strong> — 6-bit uppercase ASCII (<code>charCode &amp; 0x3F</code>; values <code>0x00..0x1F</code> decode as <code>+0x40</code> → <code>@A-Z[\]^_</code>, <code>0x20..0x3F</code> stay as space/digits/punctuation).</td></tr>
+    <tr><td class="mono">0 .. 7</td><td class="mono">8 B</td><td><strong>Patch Name (Matrix-6 only)</strong> — 6-bit uppercase ASCII (<code>charCode &amp; 0x3F</code>; values <code>0x00..0x1F</code> decode as <code>+0x40</code> → <code>@A-Z[\]^_</code>, <code>0x20..0x3F</code> stay as space/digits/punctuation). The Matrix-1000 does <strong>not</strong> store these 8 bytes in RAM and always fabricates <code>BNKX: YY</code> on dump (only the Matrix-6/6R preserves them round-trip).</td></tr>
     <tr><td class="mono">8 .. 103</td><td class="mono">96 B</td><td><strong>96 Scalar &amp; Bitmask Parameters</strong> — 1 byte per parameter. Signed 6-bit (<code>-31..+31</code>) and 7-bit (<code>-63..+63</code>) values are stored in 8-bit two's complement in raw bytes (tolerant readers sign-extend bit 5 or bit 6).</td></tr>
     <tr><td class="mono">104 .. 133</td><td class="mono">30 B</td><td><strong>10 Modulation Matrix Busses</strong> — 3 bytes per bus: <code>[src (0..20), amt (signed -63..+63), dst (0..32)]</code>. Unused busses must be <code>[0, 0, 0]</code>.</td></tr>
   </tbody>
@@ -141,8 +141,16 @@ checksum = (sum(raw[0..133]) &amp; 0xFF) &amp; 0x7F</pre>
   <p>A <code>01H</code> Single Patch Dump only carries patch number <code>0..99</code> — it writes into whichever bank is currently selected on the unit! Always send <code>0AH &lt;bank&gt;</code> (and wait ~40 ms) before <code>01H</code>. In addition, sending <code>01H</code> can leave the audible sound on the previous program unless you re-assert the Edit Buffer with <code>0DH</code> (or send Program Change).</p>
 </div>
 <div class="callout quirk">
+  <div class="callout-title"><span class="callout-tag">Hardware Quirk</span> Matrix-1000 Does Not Store Patch Names (Always Returns <code>BNKX: YY</code>)</div>
+  <p>Although the 134-byte SysEx format shared with the Matrix-6/6R includes an 8-byte name field (bytes <code>0..7</code>), Matrix-1000 hardware ignores those bytes on write and always fabricates <code>BNKX: YY</code> when dumping a patch. Only the Matrix-6/6R maintains patch names round-trip; on Matrix-1000, meaningful patch names live in the computer's group <code>.json</code> file.</p>
+</div>
+<div class="callout errata">
+  <div class="callout-title"><span class="callout-tag">Verified Hardware Behavior</span> <code>04H 04 00</code> Edit Buffer Request Replies With Opcode <code>01H</code></div>
+  <p>When requesting the live Edit Buffer via <code>F0 10 06 04 04 00 F7</code>, real Matrix-1000 hardware replies with a 275-byte <code>01H</code> Single Patch frame carrying the currently displayed front-panel patch number (e.g. <code>F0 10 06 01 51 …</code> with fabricated name <code>BNK0: 81</code>) rather than an <code>0DH 00</code> frame. The payload holds the live Edit Buffer parameters, so receivers must correlate the reply with the pending Edit Buffer request instead of assuming opcode <code>0DH</code>.</p>
+</div>
+<div class="callout quirk">
   <div class="callout-title"><span class="callout-tag">Hardware Quirk</span> Stock v1.11 Firmware vs. Tauntek v1.20 Live-Edit Speed</div>
-  <p>Stock Oberheim v1.11 firmware has sluggish <code>06H</code> SysEx parsing during dense note/CC traffic and can drop bytes if hammered faster than ~35 ms. Also, <code>06H</code> Remote Parameter Edit does <strong>not</strong> update the front-panel patch name — only a full <code>0DH</code> or <code>01H</code> dump transmits the 8-char name.</p>
+  <p>Stock Oberheim v1.11 firmware has sluggish <code>06H</code> SysEx parsing during dense note/CC traffic and can drop bytes if hammered faster than ~35 ms.</p>
 </div>
 <div class="callout tip">
   <div class="callout-title"><span class="callout-tag">Implementation Note</span> 6-Bit ASCII Name Decoding &amp; Signed Two's-Complement Tolerance</div>

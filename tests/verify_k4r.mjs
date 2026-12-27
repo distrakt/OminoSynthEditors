@@ -100,7 +100,13 @@ setParamValue(p, PARAM_BY_KEY.get('s3vibsw'), 1);    // bit 1 = 0x02
 setParamValue(p, PARAM_BY_KEY.get('s3prsfreq'), 1);  // bit 0 = 0x01
 assert(p.bytes[56] === 0x1b, `Expected s56 = 0x1B, got 0x${p.bytes[56].toString(16)}`);
 
-// s104 Resonance + LFO Sw
+// s104 Resonance + LFO Sw + hardware-verified 10H Filter 1/2 sub2 (F1=00H, F2=04H)
+setParamValue(p, PARAM_BY_KEY.get('f1cutoff'), 22);
+setParamValue(p, PARAM_BY_KEY.get('f2cutoff'), 22);
+const f1CutMsg = encodeParamSysEx(p, PARAM_BY_KEY.get('f1cutoff'), 1);
+const f2CutMsg = encodeParamSysEx(p, PARAM_BY_KEY.get('f2cutoff'), 1);
+assert(f1CutMsg[6] === 55 && f1CutMsg[7] === 0x00 && f1CutMsg[8] === 22, 'K4r 10H F1 Cutoff must use sub2=00H');
+assert(f2CutMsg[6] === 55 && f2CutMsg[7] === 0x04 && f2CutMsg[8] === 22, 'K4r 10H F2 Cutoff must use sub2=04H (ss=2)');
 setParamValue(p, PARAM_BY_KEY.get('f2res'), 7);
 setParamValue(p, PARAM_BY_KEY.get('f2lfosw'), 1);
 assert(p.bytes[105] === 0x0f, `Expected s105 = 0x0F, got 0x${p.bytes[105].toString(16)}`);
@@ -119,7 +125,7 @@ assert(
   '10H Wave Select MSB encoding failed'
 );
 const s3CutoffMsg = encodeParamSysEx(p, PARAM_BY_KEY.get('f2cutoff'), 1);
-assert(s3CutoffMsg[6] === 55 && s3CutoffMsg[7] === 0x02, '10H F2 subIdx=1 should set sub2=0x02');
+assert(s3CutoffMsg[6] === 55 && s3CutoffMsg[7] === 0x04, '10H F2 subIdx=2 should set sub2=0x04');
 assert(encodeParamSysEx(p, PARAM_BY_KEY.get('s1mute'), 1) === null, 's1mute must return null for 10H');
 
 // 5. Verify 140-byte 20H & 23H SysEx round-trip, 9-byte 00H request, PC, and 40H..43H ACK

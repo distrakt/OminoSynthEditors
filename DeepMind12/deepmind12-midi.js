@@ -286,8 +286,45 @@ export function formatPercent255(v) {
   return `${Math.round(((Number(v) || 0) / 255) * 100)}%`;
 }
 
-// ==================== PARAMETER TABLE (100% OF NRPN 0..241 EXCEPT MOD/SEQ/FX-PARAMS/NAME) ====================
-export const PARAMETERS = [
+export function formatParamValue(param, val, patch = null) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return String(val);
+  if (def.key === 'lfo1rate') {
+    const sync = patch ? getParamValue(patch, PARAM_BY_KEY.get('lfo1arpsync')) : 0;
+    return formatLfoRate(val, sync);
+  }
+  if (def.key === 'lfo2rate') {
+    const sync = patch ? getParamValue(patch, PARAM_BY_KEY.get('lfo2arpsync')) : 0;
+    return formatLfoRate(val, sync);
+  }
+  if (def.formatValue) return def.formatValue(val);
+  if (def.options) return def.options[val] ?? String(val);
+  return String(val);
+}
+
+// FX Slot Parameter byte tables (4 slots: base param bytes 167, 180, 193, 206)
+export const FX_PARAM_BASES = [167, 180, 193, 206];
+export const FX_TYPE_BYTES = [166, 179, 192, 205];
+
+export function getFxParamByteIndex(slotIdx, paramIdx) {
+  return FX_PARAM_BASES[slotIdx] + paramIdx;
+}
+
+export function modSlotParamKey(slotIdx, field) {
+  const suffix = field === 'source' ? 'src' : field === 'destination' ? 'dst' : 'dep';
+  return `mod${slotIdx + 1}_${suffix}`;
+}
+
+export function seqStepParamKey(stepIdx) {
+  return `seq_step_${stepIdx + 1}`;
+}
+
+export function fxParamKey(slotIdx, paramIdx) {
+  return `fx${slotIdx + 1}_p${paramIdx + 1}`;
+}
+
+// ==================== PARAMETER TABLE (121 DIRECT + 24 MOD + 32 SEQ + 48 FX = 225 NRPN PARAMS) ====================
+const DIRECT_PARAMETERS = [
   // ---- OSC 1 (Hero) ----
   { key: 'osc1range', name: 'OSC 1 Range', shortName: 'Range', byte: 14, min: 0, max: 2, control: 'segmented', options: OSC_RANGES, container: 'ctrl-osc1', hint: "OSC 1 octave range (16', 8', 4')" },
   { key: 'osc1saw', name: 'OSC 1 Saw', shortName: 'Sawtooth', byte: 19, min: 0, max: 1, control: 'toggle', container: 'ctrl-osc1', hint: 'Enable OSC 1 Sawtooth waveform' },
@@ -436,6 +473,114 @@ export const PARAMETERS = [
   { key: 'progtranspose', name: 'Program Transpose', shortName: 'Transpose', byte: 241, min: 80, max: 176, bipolar: true, control: 'slider', formatValue: formatTranspose, container: 'ctrl-dd-drift-extra' },
 ];
 
+// Mod Matrix (8 slots x 3 fields = 24 params, bytes 93..116)
+const MOD_MATRIX_PARAMETERS = [];
+for (let i = 0; i < MOD_MATRIX_SLOTS; i++) {
+  const base = 93 + i * 3;
+  MOD_MATRIX_PARAMETERS.push(
+    {
+      key: modSlotParamKey(i, 'source'),
+      name: `Mod ${i + 1} Source`,
+      shortName: `Mod ${i + 1} Src`,
+      byte: base,
+      min: 0,
+      max: MOD_SOURCES.length - 1,
+      control: 'select',
+      options: MOD_SOURCES,
+      customUi: true,
+      modSlot: i,
+      modField: 'source',
+      transport: 'nrpn',
+      wireKey: `nrpn:${base}`,
+    },
+    {
+      key: modSlotParamKey(i, 'destination'),
+      name: `Mod ${i + 1} Destination`,
+      shortName: `Mod ${i + 1} Dst`,
+      byte: base + 1,
+      min: 0,
+      max: MOD_DESTINATIONS.length - 1,
+      control: 'select',
+      options: MOD_DESTINATIONS,
+      customUi: true,
+      modSlot: i,
+      modField: 'destination',
+      transport: 'nrpn',
+      wireKey: `nrpn:${base + 1}`,
+    },
+    {
+      key: modSlotParamKey(i, 'depth'),
+      name: `Mod ${i + 1} Depth`,
+      shortName: `Mod ${i + 1} Depth`,
+      byte: base + 2,
+      min: 0,
+      max: 255,
+      bipolar: true,
+      control: 'slider',
+      formatValue: formatSigned128,
+      customUi: true,
+      modSlot: i,
+      modField: 'depth',
+      transport: 'nrpn',
+      wireKey: `nrpn:${base + 2}`,
+    }
+  );
+}
+
+// Control Sequencer Steps (32 steps, bytes 123..154; 0 = Skip, 1..255 = -127..+127)
+const SEQ_STEP_PARAMETERS = Array.from({ length: SEQ_STEP_COUNT }, (_, i) => {
+  const byte = 123 + i;
+  return {
+    key: seqStepParamKey(i),
+    name: `Ctrl Seq Step ${i + 1}`,
+    shortName: `Step ${i + 1}`,
+    byte,
+    min: 0,
+    max: 255,
+    bipolar: true,
+    control: 'slider',
+    formatValue: formatSeqStep,
+    customUi: true,
+    seqStep: i,
+    transport: 'nrpn',
+    wireKey: `nrpn:${byte}`,
+  };
+});
+
+// 4 FX Slots x 12 sub-parameters (bytes 167..178, 180..191, 193..204, 206..217)
+// Declared AFTER DIRECT_PARAMETERS so fx1type..fx4type always transmit before sub-parameters.
+const FX_SLOT_PARAMETERS = [];
+for (let s = 0; s < FX_SLOT_COUNT; s++) {
+  for (let p = 0; p < FX_PARAMS_PER_SLOT; p++) {
+    const byte = getFxParamByteIndex(s, p);
+    FX_SLOT_PARAMETERS.push({
+      key: fxParamKey(s, p),
+      name: `FX ${s + 1} Param ${p + 1}`,
+      shortName: `FX${s + 1} P${p + 1}`,
+      byte,
+      min: 0,
+      max: 255,
+      control: 'slider',
+      customUi: true,
+      fxSlot: s,
+      fxParam: p,
+      transport: 'nrpn',
+      wireKey: `nrpn:${byte}`,
+    });
+  }
+}
+
+export const PARAMETERS = [
+  ...DIRECT_PARAMETERS.map((p) => ({
+    ...p,
+    transport: 'nrpn',
+    wireKey: `nrpn:${p.byte}`,
+  })),
+  ...MOD_MATRIX_PARAMETERS,
+  ...SEQ_STEP_PARAMETERS,
+  ...FX_SLOT_PARAMETERS,
+];
+
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
 export const PARAM_BY_BYTE = new Map(PARAMETERS.map((p) => [p.byte, p]));
 
@@ -464,80 +609,68 @@ export function writeNameToBytes(bytes, name) {
 }
 
 export function getParamValue(patch, param) {
-  let raw = patch.bytes[param.byte] & 0xff;
-  if (param.valueMap) {
-    const idx = param.valueMap.indexOf(raw);
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return 0;
+  const raw = patch.bytes[def.byte] & 0xff;
+  if (def.valueMap) {
+    const idx = def.valueMap.indexOf(raw);
     return idx >= 0 ? idx : 0;
   }
   let val = raw;
-  if (param.invBool) val = val ? 0 : 1;
-  if (val < param.min) val = param.min;
-  if (val > param.max) val = param.max;
+  if (def.invBool) val = val ? 0 : 1;
+  if (val < def.min) val = def.min;
+  if (val > def.max) val = def.max;
   return val;
 }
 
 export function setParamValue(patch, param, rawVal) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return 0;
   let v = Math.round(Number(rawVal) || 0);
-  if (v < param.min) v = param.min;
-  if (v > param.max) v = param.max;
-  const writeVal = param.valueMap
-    ? (param.valueMap[v] ?? 0)
-    : param.invBool
+  if (v < def.min) v = def.min;
+  if (v > def.max) v = def.max;
+  const writeVal = def.valueMap
+    ? (def.valueMap[v] ?? 0)
+    : def.invBool
       ? (v ? 0 : 1)
       : v;
-  patch.bytes[param.byte] = writeVal & 0xff;
+  patch.bytes[def.byte] = writeVal & 0xff;
   return v;
 }
 
-// Mod Matrix helpers (8 slots at bytes 93..116: [src, dst, depth])
+// Legacy compatibility wrappers delegating to generic getParamValue / setParamValue
 export function getModSlot(patch, slotIdx) {
-  const base = 93 + slotIdx * 3;
   return {
-    source: Math.min(MOD_SOURCES.length - 1, patch.bytes[base] & 0xff),
-    destination: Math.min(MOD_DESTINATIONS.length - 1, patch.bytes[base + 1] & 0xff),
-    depth: patch.bytes[base + 2] & 0xff,
+    source: getParamValue(patch, modSlotParamKey(slotIdx, 'source')),
+    destination: getParamValue(patch, modSlotParamKey(slotIdx, 'destination')),
+    depth: getParamValue(patch, modSlotParamKey(slotIdx, 'depth')),
   };
 }
 
 export function setModSlotField(patch, slotIdx, field, rawVal) {
-  const base = 93 + slotIdx * 3;
-  const offset = field === 'source' ? 0 : field === 'destination' ? 1 : 2;
-  const max = field === 'source' ? MOD_SOURCES.length - 1 : field === 'destination' ? MOD_DESTINATIONS.length - 1 : 255;
-  const val = Math.max(0, Math.min(max, Math.round(Number(rawVal) || 0)));
-  const byteIndex = base + offset;
-  patch.bytes[byteIndex] = val;
-  return { byteIndex, value: val };
+  const def = PARAM_BY_KEY.get(modSlotParamKey(slotIdx, field));
+  const value = setParamValue(patch, def, rawVal);
+  return { byteIndex: def.byte, value };
 }
 
-// Control Sequencer step helpers (32 steps at bytes 123..154; 0 = skip, 1..255 = -127..+127)
 export function getSeqStep(patch, stepIdx) {
-  return patch.bytes[123 + stepIdx] & 0xff;
+  return getParamValue(patch, seqStepParamKey(stepIdx));
 }
 
 export function setSeqStep(patch, stepIdx, rawVal) {
-  const byteIndex = 123 + stepIdx;
-  const val = Math.max(0, Math.min(255, Math.round(Number(rawVal) || 0)));
-  patch.bytes[byteIndex] = val;
-  return { byteIndex, value: val };
-}
-
-// FX Slot Parameter helpers (4 slots: base param bytes 167, 180, 193, 206)
-export const FX_PARAM_BASES = [167, 180, 193, 206];
-export const FX_TYPE_BYTES = [166, 179, 192, 205];
-
-export function getFxParamByteIndex(slotIdx, paramIdx) {
-  return FX_PARAM_BASES[slotIdx] + paramIdx;
+  const def = PARAM_BY_KEY.get(seqStepParamKey(stepIdx));
+  const value = setParamValue(patch, def, rawVal);
+  return { byteIndex: def.byte, value };
 }
 
 export function getFxParamValue(patch, slotIdx, paramIdx) {
-  return patch.bytes[FX_PARAM_BASES[slotIdx] + paramIdx] & 0xff;
+  return getParamValue(patch, fxParamKey(slotIdx, paramIdx));
 }
 
 export function setFxParamValue(patch, slotIdx, paramIdx, rawVal) {
-  const byteIndex = FX_PARAM_BASES[slotIdx] + paramIdx;
-  const val = Math.max(0, Math.min(255, Math.round(Number(rawVal) || 0)));
-  patch.bytes[byteIndex] = val;
-  return { byteIndex, value: val };
+  const def = PARAM_BY_KEY.get(fxParamKey(slotIdx, paramIdx));
+  const value = setParamValue(patch, def, rawVal);
+  return { byteIndex: def.byte, value };
 }
 
 // ==================== FACTORY-NULL INIT TEMPLATES ====================
@@ -893,6 +1026,16 @@ export function encodeNrpnMessages(channel, nrpnId, rawVal) {
     new Uint8Array([status, 6, (val >> 7) & 0x7f]),  // Data Entry MSB
     new Uint8Array([status, 38, val & 0x7f]),        // Data Entry LSB
   ];
+}
+
+/**
+ * Pure patch-explicit parameter encoder for any canonical parameter in PARAMETERS
+ * (returns 4 x 3-byte 14-bit NRPN CC frames for bytes 0..241).
+ */
+export function encodeParamMessages(patch, param, { channel = 1 } = {}) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def || !patch?.bytes) return null;
+  return encodeNrpnMessages(channel, def.byte, patch.bytes[def.byte] & 0xff);
 }
 
 export function encodeBankAndProgramChange(channel, bank, patchNum) {

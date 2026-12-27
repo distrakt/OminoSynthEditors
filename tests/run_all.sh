@@ -28,6 +28,9 @@ echo "OK: Hygiene checks passed (no native confirm(), common/*.js synth-agnostic
 "$JSC" -m "$TESTS_DIR/verify_xd5.mjs"
 "$JSC" -m "$TESTS_DIR/verify_deepmind12.mjs"
 "$JSC" -m "$TESTS_DIR/verify_jp8000.mjs"
+"$JSC" -m "$TESTS_DIR/verify_bank_stores.mjs"
+"$JSC" -m "$TESTS_DIR/verify_memory_map.mjs"
+"$JSC" -m "$TESTS_DIR/verify_canonical_params.mjs"
 
 # 3. HTML/JS DOM ID & container audits
 python3 "$TESTS_DIR/verify_dom.py"

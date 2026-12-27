@@ -71,3 +71,34 @@ export function createMidiLogger(logEl, { maxEntries = 150, compactLongThreshold
     logEl.scrollTop = logEl.scrollHeight;
   };
 }
+
+/**
+ * Render clickable Hero status pills into a subpanel header container.
+ */
+export function renderStatusPills(container, pills, onOpenTab) {
+  if (!container) return;
+  container.innerHTML = '';
+  for (const pill of pills) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `status-pill${pill.tone === 'cyan' ? ' tone-cyan' : ''}`;
+    btn.textContent = pill.label;
+    btn.title = pill.title || `Open Deep Dive (${pill.label})`;
+    btn.addEventListener('click', () => onOpenTab?.(pill.tab));
+    container.appendChild(btn);
+  }
+}
+
+/**
+ * Populate a <select> element with 0-indexed <option> labels.
+ */
+export function fillSelectOptions(selectEl, labels) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  for (let i = 0; i < labels.length; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = labels[i];
+    selectEl.appendChild(opt);
+  }
+}

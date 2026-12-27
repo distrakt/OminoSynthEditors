@@ -23,6 +23,7 @@ import {
   encodeRequestPatch,
   encodeRequestEditBuffer,
   encodeParamDt1,
+  encodeParamMessages,
   encodePatchSysExPackets,
   encodePatchSysEx,
   decodePatchSysExStream,
@@ -51,20 +52,20 @@ const appSrc = read(`${root}/JP8000/app.js`);
 checkModuleSyntax(appSrc);
 
 // 2. Check parameter definitions & 100% coverage of all 239 bytes (0..238)
-assert(PARAMETERS.length === 60, `Expected 60 direct parameters, got ${PARAMETERS.length}`);
+assert(PARAMETERS.length === 140, `Expected 140 canonical parameters (60 direct + 40 Rib + 40 Vel), got ${PARAMETERS.length}`);
+assert(PARAMETERS.filter((p) => !p.customUi).length === 60, 'Expected 60 direct UI parameters');
 const keys = new Set(PARAMETERS.map((p) => p.key));
 assert(keys.size === PARAMETERS.length, 'Duplicate parameter key');
-const bytesSeen = new Set(PARAMETERS.map((p) => p.byte));
-assert(bytesSeen.size === PARAMETERS.length, 'Duplicate parameter byte index');
-for (let i = 0; i < 16; i++) bytesSeen.add(i); // Patch Name
-for (let i = 0; i < MOD_ASSIGN_TARGETS.length; i++) {
-  const rb = getRibbonTargetByteIndex(i);
-  bytesSeen.add(rb);
-  bytesSeen.add(rb + 1);
-  const vb = getVelocityTargetByteIndex(i);
-  bytesSeen.add(vb);
-  bytesSeen.add(vb + 1);
+const bytesSeen = new Set();
+for (const p of PARAMETERS) {
+  assert(!bytesSeen.has(p.byte), `Duplicate parameter byte index ${p.byte}`);
+  bytesSeen.add(p.byte);
+  if (p.size === 2) {
+    assert(!bytesSeen.has(p.byte + 1), `Duplicate parameter second byte index ${p.byte + 1}`);
+    bytesSeen.add(p.byte + 1);
+  }
 }
+for (let i = 0; i < 16; i++) bytesSeen.add(i); // Patch Name
 bytesSeen.add(236); bytesSeen.add(237); bytesSeen.add(238); // Active indicators
 assert(bytesSeen.size === PATCH_DATA_LEN, `Expected 100% coverage of ${PATCH_DATA_LEN} bytes, got ${bytesSeen.size}`);
 assert(CHORUS_TYPES.length === 12, 'Expected 12 Chorus types');
@@ -143,6 +144,9 @@ const dt1Single = encodeParamDt1(41, 96, { part: 'upper' }); // Cutoff (0x29) = 
 assert(dt1Single.length === 13 && dt1Single[8] === 0x40 && dt1Single[9] === 0x29 && dt1Single[10] === 96, '13B live DT1 invalid');
 const dt1Pair = encodeParamDt1(156, [0x01, 0x20], { part: 'lower' }); // Vel LFO1 (0x01 1C) on Lower (0x42 + 1 = 0x43) -> 14B
 assert(dt1Pair.length === 14 && dt1Pair[8] === 0x43 && dt1Pair[9] === 0x1c && dt1Pair[10] === 1 && dt1Pair[11] === 0x20, '14B live DT1 Lower invalid');
+setParamValue(testP, 'vel_cutoff', 127);
+const dt1Canon = encodeParamMessages(testP, 'vel_cutoff', { part: 'upper' });
+assert(dt1Canon.length === 14 && dt1Canon[8] === 0x41 && dt1Canon[10] === 0x01 && dt1Canon[11] === 0x7e, 'Canonical encodeParamMessages vel_cutoff invalid');
 const [cc0, cc32, pc] = encodeBankAndProgramChange(1, 65, { preset: true });
 assert(cc0[1] === 0 && cc0[2] === 81 && cc32[1] === 32 && cc32[2] === 0 && pc[1] === 65, 'Bank/PC Preset invalid');
 

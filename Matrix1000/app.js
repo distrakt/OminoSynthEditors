@@ -5,13 +5,14 @@ import {
   MOD_DESTINATIONS,
   PARAMETERS,
   PARAM_BY_BYTE,
-  clampParam,
+  getParamValue,
+  setParamValue,
+  formatParamValue,
   createInitPatch,
   clonePatch,
   encodePatchSysEx,
   decodePatchSysEx,
-  encodeParamEdit,
-  encodeModEdit,
+  encodeParamMessages,
   encodeSetBank,
   encodeRequestPatch,
   encodeRequestEditBuffer,
@@ -19,36 +20,38 @@ import {
 } from './matrix1000-midi.js';
 import * as bankStoreMod from './bank-store.js';
 import { createEditorEngine } from '../common/editor-engine.js';
+import { createMemoryMap } from '../common/memory-map.js';
+import { fillSelectOptions } from '../common/ui-helpers.js';
 
-const { GROUP_SIZE, RAM_GROUPS, getGroupInfo, slotToHardwareAddress, createEmptySlot } = bankStoreMod;
+const { GROUP_SIZE, RAM_GROUPS } = bankStoreMod;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const formatPatch3 = (bank, num) => String(bank * 100 + num).padStart(3, '0');
 
+const memory = createMemoryMap({
+  banks: 10,
+  patchesPerBank: 100,
+  ranges: RAM_GROUPS,
+  groupSize: GROUP_SIZE,
+  slotKind: ({ bank }) => (bank <= 1 ? 'user' : 'rom'),
+  formatCode: ({ bank, patchNum }) => `#${formatPatch3(bank, patchNum)}`,
+  formatNumText: ({ bank, patchNum }) => formatPatch3(bank, patchNum),
+  formatArchiveNum: (_slot, i) => String(i + 1).padStart(2, '0'),
+  formatPatchOption: ({ patchNum }) => String(patchNum).padStart(2, '0'),
+  formatBankOption: (bm, { mode }) =>
+    mode === 'store'
+      ? `Bank ${bm.bank} (${bm.bank}00–${bm.bank}99)`
+      : bm.isAllRom
+        ? `Bank ${bm.bank} (ROM ${bm.bank}00–${bm.bank}99)`
+        : `Bank ${bm.bank} (User ${bm.bank}00–${bm.bank}99)`,
+  formatFetchLabel: (s) => `Patch ${s.code}`,
+  nonSlotLed: { digits: '---', scratchBadge: 'SCR', badgeClass: 'scr' },
+});
+
 let pendingFetchBank = 0;
+let pendingFetchEditBufAt = 0;
 const modUpdaters = [];
 const dom = {};
-
-function isWritableOrigin(origin) {
-  return (
-    origin?.kind === 'ram' &&
-    typeof origin.bank === 'number' &&
-    origin.bank >= 0 &&
-    origin.bank <= 1 &&
-    typeof origin.patchNum === 'number' &&
-    origin.patchNum >= 0 &&
-    origin.patchNum <= 99
-  );
-}
-
-function findGroupSlotIndex(bank, hwBank, patchNum) {
-  if (!bank) return -1;
-  const g = getGroupInfo(bank.groupId);
-  if (hwBank === g.bank && patchNum >= g.start && patchNum < g.start + GROUP_SIZE) {
-    return patchNum - g.start;
-  }
-  return -1;
-}
 
 function updateModCountBadge(patch) {
   const count = patch.mods.filter((m) => m.src > 0 && m.dst > 0 && m.amt !== 0).length;
@@ -70,18 +73,13 @@ function buildModMatrixControls(ctx) {
 
     const srcSel = document.createElement('select');
     srcSel.setAttribute('aria-label', `Mod Bus ${path} Source`);
-    MOD_SOURCES.forEach((name, idx) => {
-      const opt = document.createElement('option');
-      opt.value = String(idx);
-      opt.textContent = `${String(idx).padStart(2, '0')} ${name}`;
-      srcSel.appendChild(opt);
-    });
+    fillSelectOptions(srcSel, MOD_SOURCES.map((name, idx) => `${String(idx).padStart(2, '0')} ${name}`));
 
     const amtCell = document.createElement('div');
     amtCell.className = 'mod-amt-cell';
     const amtSlider = document.createElement('input');
     amtSlider.type = 'range';
-    amtSlider.className = 'max-slider';
+    amtSlider.className = 'max-slider bipolar';
     amtSlider.min = '-63';
     amtSlider.max = '63';
     amtSlider.step = '1';
@@ -91,12 +89,7 @@ function buildModMatrixControls(ctx) {
 
     const dstSel = document.createElement('select');
     dstSel.setAttribute('aria-label', `Mod Bus ${path} Destination`);
-    MOD_DESTINATIONS.forEach((name, idx) => {
-      const opt = document.createElement('option');
-      opt.value = String(idx);
-      opt.textContent = `${String(idx).padStart(2, '0')} ${name}`;
-      dstSel.appendChild(opt);
-    });
+    fillSelectOptions(dstSel, MOD_DESTINATIONS.map((name, idx) => `${String(idx).padStart(2, '0')} ${name}`));
 
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
@@ -104,60 +97,47 @@ function buildModMatrixControls(ctx) {
     clearBtn.textContent = '×';
     clearBtn.title = `Clear Mod Bus ${path}`;
 
-    const syncBus = (mod) => {
-      srcSel.value = String(mod.src);
-      dstSel.value = String(mod.dst);
-      amtSlider.value = String(mod.amt);
-      amtSlider.style.setProperty('--pct', `${((mod.amt + 63) / 126) * 100}%`);
-      amtVal.textContent = mod.amt > 0 ? `+${mod.amt}` : String(mod.amt);
-      row.classList.toggle('active', mod.src > 0 && mod.dst > 0 && mod.amt !== 0);
+    const srcByte = 104 + path * 3;
+    const amtByte = srcByte + 1;
+    const dstByte = srcByte + 2;
+
+    const syncBus = (patch) => {
+      const src = ctx.getParam(srcByte, patch) ?? 0;
+      const amt = ctx.getParam(amtByte, patch) ?? 0;
+      const dst = ctx.getParam(dstByte, patch) ?? 0;
+      srcSel.value = String(src);
+      dstSel.value = String(dst);
+      amtSlider.value = String(amt);
+      amtSlider.style.setProperty('--pct', `${((amt + 63) / 126) * 100}%`);
+      amtVal.textContent = amt > 0 ? `+${amt}` : String(amt);
+      row.classList.toggle('active', src > 0 && dst > 0 && amt !== 0);
     };
 
-    const onModChange = (mod, isFinal) => {
+    const editField = (byteIdx, val, isFinal) => {
       if (ctx.state.comparingOriginal) {
-        syncBus(ctx.displayedPatch().mods[path]);
+        syncBus(ctx.displayedPatch());
         return;
       }
-      const cur = ctx.state.patch.mods[path];
-      const changed = cur.src !== mod.src || cur.amt !== mod.amt || cur.dst !== mod.dst;
-      ctx.state.patch.mods[path] = { ...mod };
-      syncBus(mod);
-      updateModCountBadge(ctx.state.patch);
-      ctx.refreshSysExPreview();
-
-      if (changed) ctx.markScratchChanged();
-      if (ctx.state.midiOut && (changed || isFinal)) {
-        const keyVal = `${mod.src}:${mod.amt}:${mod.dst}`;
-        ctx.scheduleLiveEdit(
-          `m:${path}`,
-          () => encodeModEdit(path, mod.src, mod.amt, mod.dst),
-          `Mod M${path}: ${MOD_SOURCES[mod.src]} (${mod.amt}) -> ${MOD_DESTINATIONS[mod.dst]}`,
-          keyVal,
-          isFinal
-        );
-      }
+      ctx.onParamEdit(byteIdx, val, { isFinal });
     };
 
-    const emitChange = (isFinal) =>
-      onModChange(
-        { src: Number(srcSel.value), amt: Number(amtSlider.value), dst: Number(dstSel.value) },
-        isFinal
-      );
-
-    srcSel.addEventListener('change', () => { emitChange(true); srcSel.blur(); });
-    dstSel.addEventListener('change', () => { emitChange(true); dstSel.blur(); });
-    amtSlider.addEventListener('input', () => emitChange(false));
-    amtSlider.addEventListener('change', () => emitChange(true));
-    amtSlider.addEventListener('dblclick', () => { amtSlider.value = '0'; emitChange(true); });
-    clearBtn.addEventListener('click', () => onModChange({ src: 0, amt: 0, dst: 0 }, true));
+    srcSel.addEventListener('change', () => { editField(srcByte, Number(srcSel.value), true); srcSel.blur(); });
+    dstSel.addEventListener('change', () => { editField(dstByte, Number(dstSel.value), true); dstSel.blur(); });
+    amtSlider.addEventListener('input', () => editField(amtByte, Number(amtSlider.value), false));
+    amtSlider.addEventListener('change', () => editField(amtByte, Number(amtSlider.value), true));
+    amtSlider.addEventListener('dblclick', () => { amtSlider.value = '0'; editField(amtByte, 0, true); });
+    clearBtn.addEventListener('click', () => {
+      if (ctx.state.comparingOriginal) return;
+      ctx.onParamEdit(srcByte, 0, { isFinal: false, sendMidi: false });
+      ctx.onParamEdit(amtByte, 0, { isFinal: false, sendMidi: false });
+      ctx.onParamEdit(dstByte, 0, { isFinal: true, sendMidi: true });
+    });
 
     row.append(num, srcSel, amtCell, dstSel, clearBtn);
     dom.modMatrixRows.appendChild(row);
     modUpdaters[path] = syncBus;
   }
 }
-
-const SLOT_KEYS = Array.from({ length: GROUP_SIZE }, (_, i) => i);
 
 const engine = createEditorEngine({
   meta: {
@@ -347,92 +327,18 @@ const engine = createEditorEngine({
 
   bankStore: {
     module: bankStoreMod,
-    getSlotKeys: () => SLOT_KEYS,
-    getSlot: (bank, i) => bank.slots[i],
-    setSlot: (bank, i, slot) => { bank.slots[i] = slot; },
-    makeBlankSlot: (i) => createEmptySlot(i, null),
-    getSlotPatch: (slot) => slot.patch,
-    setSlotPatch: (slot, patch) => { slot.patch = patch; },
-    getSyxExportInfo: (bank, bytes) => {
-      const g = getGroupInfo(bank.groupId);
-      const rangeTag = `${formatPatch3(g.bank, g.start)}-${formatPatch3(g.bank, g.start + 19)}`;
-      const filename = `${bankStoreMod.sanitizeFilename(bank.name.replace(/\.json$/i, ''))}-${rangeTag}.syx`;
-      return {
-        filename,
-        statusMessage: `Exported 20-slot SysEx (${bytes.length} bytes) -> ${filename}`,
-      };
-    },
   },
 
-  addressing: {
-    ranges: RAM_GROUPS,
-    getRangeInfo: (bank) => getGroupInfo(bank?.groupId ?? 0),
-    getSlotMeta: (bank, i) => {
-      const addr = slotToHardwareAddress(bank.groupId, i);
-      const fullStr = formatPatch3(addr.bank, addr.patchNum);
-      return {
-        numText: fullStr,
-        archiveNumText: String(i + 1).padStart(2, '0'),
-        code: `#${fullStr}`,
-        addr,
-      };
-    },
-    isWritableOrigin,
-    formatOriginCode: (o) => `#${formatPatch3(o.bank, o.patchNum)}`,
-    formatOriginLed: (o) => {
-      if (o?.kind === 'ram' && typeof o.bank === 'number' && typeof o.patchNum === 'number') {
-        return { digits: formatPatch3(o.bank, o.patchNum), badge: 'USR', badgeClass: 'ram' };
-      }
-      if (o?.kind === 'rom' && typeof o.bank === 'number' && typeof o.patchNum === 'number') {
-        return { digits: formatPatch3(o.bank, o.patchNum), badge: 'ROM', badgeClass: 'rom' };
-      }
-      return { digits: '---', badge: 'SCR', badgeClass: 'scr' };
-    },
-    originToAddress: (o) => ({ bank: o.bank, patchNum: o.patchNum }),
-    originToGroupSlotKey: (bank, o) => {
-      const idx = findGroupSlotIndex(bank, o.bank, o.patchNum);
-      return idx >= 0 ? idx : null;
-    },
-    addressToGroupSlotKey: (bank, addr) => {
-      const idx = findGroupSlotIndex(bank, addr.bank, addr.patchNum);
-      return idx >= 0 ? idx : null;
-    },
-    addressToOrigin: (addr, name) => {
-      const fullStr = formatPatch3(addr.bank, addr.patchNum);
-      return {
-        kind: 'ram',
-        bank: addr.bank,
-        patchNum: addr.patchNum,
-        label: name ? `#${fullStr} · ${name}` : `#${fullStr}`,
-      };
-    },
-    makeNonRamOrigin: (kind, label) => ({ kind, bank: null, patchNum: null, label }),
-    getDefaultInitialOrigin: (bank) => {
-      const addr = slotToHardwareAddress(bank.groupId, 0);
-      const s0 = bank.slots[0];
-      const fullStr = formatPatch3(addr.bank, addr.patchNum);
-      const name = s0.name || s0.patch.name;
-      return {
-        patch: s0.patch,
-        origin: {
-          kind: 'ram',
-          bank: addr.bank,
-          patchNum: addr.patchNum,
-          label: name ? `#${fullStr} · ${name}` : `#${fullStr}`,
-        },
-      };
-    },
-  },
+  memory,
 
   patch: {
+    hasHardwareName: false,
     createDefault: () => createInitPatch('saw'),
     clone: clonePatch,
-    isModified: (patch, cleanPatch) => JSON.stringify(patch) !== JSON.stringify(cleanPatch),
-    getName: (patch) => patch.name || '',
     setName: (patch, name) => { patch.name = name; },
     encodeSingleSyx: (patch, origin) => {
-      const num = isWritableOrigin(origin) ? origin.patchNum : 0;
-      const bank = isWritableOrigin(origin) ? origin.bank : 0;
+      const num = memory.isWritableOrigin(origin) ? origin.patchNum : 0;
+      const bank = memory.isWritableOrigin(origin) ? origin.bank : 0;
       const bytes = encodePatchSysEx(patch, { opcode: OPCODE_SINGLE_PATCH, patchNum: num });
       const slug = bankStoreMod.sanitizeFilename(patch.name || 'patch');
       return { bytes, filename: `m1000-${formatPatch3(bank, num)}-${slug}.syx` };
@@ -444,47 +350,33 @@ const engine = createEditorEngine({
         checksumText: `${bytes[273].toString(16).toUpperCase().padStart(2, '0')}H`,
       };
     },
-    onSingleSyxImported: (decoded, fileName) => {
-      const p = clonePatch(decoded.patch);
-      return {
-        patch: p,
-        origin: {
-          kind: 'file',
-          bank: null,
-          patchNum: null,
-          label: `${fileName.slice(0, 22)}${p.name ? ' · ' + p.name : ''}`,
-        },
-        statusMsg: `Imported "${p.name || fileName}" into Scratch`,
-      };
-    },
   },
 
   params: {
     list: PARAMETERS,
     getId: (p) => p.byte,
     getDomId: (p) => `param-b${p.byte}`,
-    getBadgeText: (p) => `#${String(p.param).padStart(2, '0')}`,
-    formatValue: (p, val) => {
-      if (p.formatValue) return p.formatValue(val);
-      if (p.options) return p.options[val] ?? String(val);
-      return String(val).padStart(2, '0');
-    },
-    getDefaultValue: (p, defPatch) => defPatch.params[p.byte],
-    getValue: (patch, byteIdx) => patch?.params?.[byteIdx],
+    getBadgeText: (p) => (p.param !== null && p.param !== undefined ? `#${String(p.param).padStart(2, '0')}` : `M${p.modPath}`),
+    formatValue: formatParamValue,
+    getValue: (patch, byteIdx) => getParamValue(patch, PARAM_BY_BYTE.get(byteIdx)),
     setValue: (patch, byteIdx, rawVal) => {
       const def = PARAM_BY_BYTE.get(byteIdx);
-      if (!def) return null;
-      const value = clampParam(def, rawVal);
-      const changed = patch.params[byteIdx] !== value;
-      patch.params[byteIdx] = value;
-      return { value, changed };
+      return def ? setParamValue(patch, def, rawVal) : null;
+    },
+    onAfterEdit: (ctx, byteIdx) => {
+      const def = PARAM_BY_BYTE.get(byteIdx);
+      if (def?.modField) {
+        const active = ctx.displayedPatch();
+        modUpdaters[def.modPath]?.(active);
+        updateModCountBadge(active);
+      }
     },
   },
 
   envelopes: [
-    { elementId: 'env-svg-env1', max: 63, color: '#48b8f0', getADSR: (p) => [p.params[51], p.params[52], p.params[53], p.params[54]] },
-    { elementId: 'env-svg-env2', max: 63, color: '#2fd67b', getADSR: (p) => [p.params[60], p.params[61], p.params[62], p.params[63]] },
-    { elementId: 'env-svg-env3', max: 63, color: '#ff9f24', getADSR: (p) => [p.params[69], p.params[70], p.params[71], p.params[72]] },
+    { elementId: 'env-svg-env1', max: 63, color: '#48b8f0', keys: [51, 52, 53, 54] },
+    { elementId: 'env-svg-env2', max: 63, color: '#2fd67b', keys: [60, 61, 62, 63] },
+    { elementId: 'env-svg-env3', max: 63, color: '#ff9f24', keys: [69, 70, 71, 72] },
   ],
 
   initTemplates: [
@@ -569,16 +461,21 @@ const engine = createEditorEngine({
     groupFetchTimeoutMs: 1500,
     groupFetchDelayMs: 30,
 
-    onLiveParamEdit: (ctx, byteIdx, val, { isFinal }) => {
-      const def = PARAM_BY_BYTE.get(byteIdx);
-      if (!def) return;
-      ctx.scheduleLiveEdit(
-        `p:${def.param}`,
-        () => encodeParamEdit(def.param, val),
-        `Param #${def.param} ${def.shortName} = ${val}`,
-        val,
-        isFinal
-      );
+    encodeParamMessages: (_ctx, patchObj, param) => {
+      const msg = encodeParamMessages(patchObj, param);
+      if (!msg) return null;
+      if (param.modField) {
+        const m = patchObj.mods?.[param.modPath] || { src: 0, amt: 0, dst: 0 };
+        return {
+          messages: msg,
+          description: `Mod M${param.modPath}: ${MOD_SOURCES[m.src]} (${m.amt}) -> ${MOD_DESTINATIONS[m.dst]}`,
+        };
+      }
+      const val = getParamValue(patchObj, param);
+      return {
+        messages: msg,
+        description: `Param #${param.param} ${param.shortName} = ${val}`,
+      };
     },
 
     sendLiveScratch: (ctx, patchObj, { label = '', quiet = false } = {}) => {
@@ -631,30 +528,22 @@ const engine = createEditorEngine({
       ctx.sendScratchLive(ctx.state.patch, { label: ctx.state.origin.label, quiet: true });
     },
 
-    requestSingleFetch: async (ctx, { bank, patchNum }) => {
-      if (!ctx.ensureMidiOut()) return;
-      if (!ctx.state.midiIn) {
-        ctx.setActionStatus('Select a MIDI In port (Matrix-1000 MIDI OUT) to Fetch', 'error');
+    requestPatch: async (ctx, { bank, patchNum }, { isGroupFetch }) => {
+      pendingFetchEditBufAt = 0;
+      if (isGroupFetch) {
+        ctx.state.midiOut.send(encodeRequestPatch(patchNum));
         return;
       }
       pendingFetchBank = bank;
-      const fullStr = formatPatch3(bank, patchNum);
       ctx.sendRawMidi(encodeSetBank(bank), `Set Bank ${bank}`);
       await sleep(40);
-      ctx.sendRawMidi(encodeRequestPatch(patchNum), `Request Patch #${fullStr}`);
-      ctx.setActionStatus(`Waiting for Patch #${fullStr} from Matrix-1000…`);
-      ctx.startPendingFetchTimer(`Patch #${fullStr}`, 2500);
+      ctx.sendRawMidi(encodeRequestPatch(patchNum), `Request Patch #${formatPatch3(bank, patchNum)}`);
     },
 
-    requestEditBufferFetch: (ctx) => {
-      if (!ctx.ensureMidiOut()) return;
-      if (!ctx.state.midiIn) {
-        ctx.setActionStatus('Select a MIDI In port (Matrix-1000 MIDI OUT) to Fetch Edit Buffer', 'error');
-        return;
-      }
+    requestEditBuffer: (ctx) => {
+      pendingFetchEditBufAt = Date.now();
       ctx.sendRawMidi(encodeRequestEditBuffer(), 'Request Edit Buffer (04H type=4)');
-      ctx.setActionStatus('Waiting for Edit Buffer from Matrix-1000…');
-      ctx.startPendingFetchTimer('Edit Buffer', 2500);
+      return 'Edit Buffer';
     },
 
     selectOnSynth: async (ctx, { bank, patchNum }) => {
@@ -665,20 +554,17 @@ const engine = createEditorEngine({
     },
 
     prepareGroupFetch: async (ctx, rangeInfo) => {
+      pendingFetchEditBufAt = 0;
       pendingFetchBank = rangeInfo.bank;
       ctx.state.midiOut.send(encodeSetBank(rangeInfo.bank));
       await sleep(45);
     },
 
-    requestGroupSlot: (ctx, addr) => {
-      ctx.state.midiOut.send(encodeRequestPatch(addr.patchNum));
-    },
-
     matchGroupFetchReply: (decoded, addr) => !decoded.isEditBuffer && decoded.patchNum === addr.patchNum,
 
-    extractFetchedSlot: (decoded, addr, prevSlot) => {
+    extractFetchedSlot: (decoded, addr) => {
       const fullStr = formatPatch3(addr.bank, addr.patchNum);
-      const name = decoded.patch.name || prevSlot?.name || `Patch ${fullStr}`;
+      const name = decoded.patch.name || `Patch ${fullStr}`;
       return { empty: false, patch: decoded.patch, name };
     },
 
@@ -692,32 +578,31 @@ const engine = createEditorEngine({
           const cksumNote = decoded.checksumOk ? '' : ' [checksum mismatch]';
           const bank = pendingFetchBank;
           const fullStr = formatPatch3(bank, decoded.patchNum);
-          const label = decoded.isEditBuffer
+
+          // Real Matrix-1000 firmware replies to 04H type=4 (Request Edit Buffer) with
+          // opcode 01H + the front-panel patch number rather than opcode 0DH.
+          const isEditBuf =
+            !ctx.state.bankTransferActive &&
+            (decoded.isEditBuffer ||
+              (pendingFetchEditBufAt > 0 && Date.now() - pendingFetchEditBufAt < 4000));
+          if (!ctx.state.bankTransferActive) pendingFetchEditBufAt = 0;
+
+          const label = isEditBuf
             ? `Edit Buffer "${decoded.patch.name}"${cksumNote}`
             : `Patch #${fullStr} "${decoded.patch.name}"${cksumNote}`;
           ctx.logMidi('rx', `Received ${label}`, data);
 
           if (ctx.resolveGroupFetch(decoded)) return true;
 
-          let resolvedName = decoded.patch.name;
-          if (!decoded.isEditBuffer && bank <= 1 && !resolvedName) {
-            const localIdx = findGroupSlotIndex(ctx.state.workingBank, bank, decoded.patchNum);
-            if (localIdx >= 0 && ctx.state.workingBank.slots[localIdx]?.name) {
-              resolvedName = ctx.state.workingBank.slots[localIdx].name;
-              decoded.patch.name = resolvedName;
-            }
-          }
-
-          const origin = decoded.isEditBuffer
-            ? { kind: 'editbuf', bank: null, patchNum: null, label: `Edit Buffer${resolvedName ? ' · ' + resolvedName : ''}` }
-            : bank <= 1
-              ? { kind: 'ram', bank, patchNum: decoded.patchNum, label: `#${fullStr}${resolvedName ? ' · ' + resolvedName : ''}` }
-              : { kind: 'rom', bank, patchNum: decoded.patchNum, label: `ROM #${fullStr}${resolvedName ? ' · ' + resolvedName : ''}` };
+          const resolvedName = decoded.patch.name;
+          const origin = isEditBuf
+            ? memory.makeNonSlotOrigin('editbuf', `Edit Buffer${resolvedName ? ' · ' + resolvedName : ''}`)
+            : memory.makeSlotOrigin({ bank, patchNum: decoded.patchNum }, resolvedName);
 
           ctx.handleFetchedPatch({
             patch: decoded.patch,
             origin,
-            isLiveSlot: decoded.isEditBuffer,
+            isLiveSlot: isEditBuf,
             checksumOk: decoded.checksumOk,
             statusMsg: `Fetched ${label} into Scratch`,
           });
@@ -736,67 +621,12 @@ const engine = createEditorEngine({
     },
   },
 
-  dialogs: {
-    populateStaticSelects: () => {
-      dom.storeBankSelect = document.getElementById('store-bank-select');
-      dom.storePatchSelect = document.getElementById('store-patch-select');
-      dom.fetchBankSelect = document.getElementById('fetch-bank-select');
-      dom.fetchPatchSelect = document.getElementById('fetch-patch-select');
-
-      for (let b = 0; b <= 9; b++) {
-        const opt = document.createElement('option');
-        opt.value = String(b);
-        opt.textContent = b <= 1 ? `Bank ${b} (User ${b}00–${b}99)` : `Bank ${b} (ROM ${b}00–${b}99)`;
-        dom.fetchBankSelect.appendChild(opt);
-      }
-      for (let p = 0; p <= 99; p++) {
-        const str = String(p).padStart(2, '0');
-        const opt1 = document.createElement('option');
-        opt1.value = String(p);
-        opt1.textContent = str;
-        dom.storePatchSelect.appendChild(opt1);
-
-        const opt2 = document.createElement('option');
-        opt2.value = String(p);
-        opt2.textContent = str;
-        dom.fetchPatchSelect.appendChild(opt2);
-      }
-    },
-    prepareStoreDialog: (ctx) => {
-      let defBank = 0;
-      let defNum = 0;
-      if (isWritableOrigin(ctx.state.origin)) {
-        defBank = ctx.state.origin.bank;
-        defNum = ctx.state.origin.patchNum;
-      } else {
-        const emptyIdx = ctx.state.workingBank.slots.findIndex((s) => s.empty);
-        const addr = slotToHardwareAddress(ctx.state.workingBank.groupId, emptyIdx >= 0 ? emptyIdx : 0);
-        defBank = addr.bank;
-        defNum = addr.patchNum;
-      }
-      dom.storeBankSelect.value = String(defBank);
-      dom.storePatchSelect.value = String(defNum);
-    },
-    readStoreDialogTarget: () => ({
-      addr: { bank: Number(dom.storeBankSelect.value), patchNum: Number(dom.storePatchSelect.value) },
-    }),
-    prepareFetchDialog: (ctx) => {
-      if (typeof ctx.state.origin.bank === 'number') dom.fetchBankSelect.value = String(ctx.state.origin.bank);
-      if (typeof ctx.state.origin.patchNum === 'number') dom.fetchPatchSelect.value = String(ctx.state.origin.patchNum);
-    },
-    readFetchDialogTarget: () => {
-      const bank = Number(dom.fetchBankSelect.value);
-      const patchNum = Number(dom.fetchPatchSelect.value);
-      return { bank, patchNum, label: `Patch #${formatPatch3(bank, patchNum)}` };
-    },
-  },
-
   ui: {
     buildCustomControls: buildModMatrixControls,
     syncCustomControls: (_ctx, displayedPatch) => {
-      displayedPatch.mods.forEach((m, i) => {
-        if (modUpdaters[i]) modUpdaters[i](m);
-      });
+      for (let i = 0; i < modUpdaters.length; i++) {
+        modUpdaters[i]?.(displayedPatch);
+      }
       updateModCountBadge(displayedPatch);
     },
   },

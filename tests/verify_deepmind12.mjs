@@ -31,6 +31,7 @@ import {
   encodeRequestPatch,
   encodeRequestEditBuffer,
   encodeNrpnMessages,
+  encodeParamMessages,
   encodeBankAndProgramChange,
 } from '../DeepMind12/deepmind12-midi.js';
 import {
@@ -56,19 +57,20 @@ const appSrc = read(`${root}/DeepMind12/app.js`);
 checkModuleSyntax(appSrc);
 
 // 2. Check parameter table, lookup tables & full 242-byte coverage
-assert(PARAMETERS.length === 121, `Expected 121 direct parameters, got ${PARAMETERS.length}`);
+assert(PARAMETERS.length === 225, `Expected 225 canonical NRPN parameters (121 direct + 24 Mod + 32 Seq + 48 FX), got ${PARAMETERS.length}`);
+assert(PARAMETERS.filter((p) => !p.customUi).length === 121, 'Expected 121 direct UI parameters');
 const keys = new Set(PARAMETERS.map((p) => p.key));
 assert(keys.size === PARAMETERS.length, 'Duplicate parameter key');
 const bytesSeen = new Set(PARAMETERS.map((p) => p.byte));
 assert(bytesSeen.size === PARAMETERS.length, 'Duplicate parameter byte index');
-// Add Mod Matrix (93..116), Ctrl Seq (123..154), FX Params (4x12), and Name (223..239)
-for (let i = 93; i <= 116; i++) bytesSeen.add(i);
-for (let i = 123; i <= 154; i++) bytesSeen.add(i);
-for (const base of [167, 180, 193, 206]) {
-  for (let p = 0; p < 12; p++) bytesSeen.add(base + p);
-}
+// Add 17-byte Patch Name (223..239)
 for (let i = 223; i <= 239; i++) bytesSeen.add(i);
 assert(bytesSeen.size === RAW_PROGRAM_BYTES, `Expected 100% coverage of ${RAW_PROGRAM_BYTES} bytes, got ${bytesSeen.size}`);
+// Ensure FX Types precede their sub-parameters in schema order
+const idxOf = (k) => PARAMETERS.findIndex((p) => p.key === k);
+for (let s = 1; s <= 4; s++) {
+  assert(idxOf(`fx${s}type`) < idxOf(`fx${s}_p1`), `fx${s}type must precede fx${s}_p1 in PARAMETERS`);
+}
 
 assert(FX_ALGORITHMS.length === 36, `Expected 36 FX entries (None + 35 FX), got ${FX_ALGORITHMS.length}`);
 assert(FX_UI_ORDER.length === 36 && new Set(FX_UI_ORDER).size === 36, 'FX_UI_ORDER must be a 36-element bijection');
@@ -164,6 +166,10 @@ assert(nrpn[0][0] === 0xb1 && nrpn[0][1] === 99 && nrpn[0][2] === 1, 'NRPN MSB m
 assert(nrpn[1][1] === 98 && nrpn[1][2] === 38, 'NRPN LSB mismatch');
 assert(nrpn[2][1] === 6 && nrpn[2][2] === 1, 'Data Entry MSB mismatch');
 assert(nrpn[3][1] === 38 && nrpn[3][2] === 72, 'Data Entry LSB mismatch');
+
+const canonNrpn = encodeParamMessages(saw, 'fx3_p6', { channel: 2 });
+assert(canonNrpn.length === 4 && canonNrpn[0][0] === 0xb1 && canonNrpn[0][2] === 1 && canonNrpn[1][2] === (198 & 0x7f) && canonNrpn[2][2] === 1 && canonNrpn[3][2] === (211 & 0x7f),
+  'Canonical encodeParamMessages fx3_p6 invalid');
 
 const [cc0, cc32, pc] = encodeBankAndProgramChange(1, 6, 42);
 assert(cc0[1] === 0 && cc0[2] === 0 && cc32[1] === 32 && cc32[2] === 6 && pc[0] === 0xc0 && pc[1] === 42, 'Bank/PC failed');

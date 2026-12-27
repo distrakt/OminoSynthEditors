@@ -15,14 +15,14 @@ import {
   RAW_KIT_BYTES,
   KIT_SYSEX_LENGTH,
   SUBMIX_CHANNELS,
-  KIT_COMMON_PARAMETERS,
-  KIT_PARAM_VOLUME,
-  KIT_PARAM_OUTPATCH,
-  KIT_PARAM_SINGLE,
-  KIT_PARAM_PITCH,
-  KIT_PARAM_TUNE,
-  KIT_PARAM_LEVEL,
-  KIT_PARAM_SUBMIX,
+  KIT_PARAMETERS,
+  KIT_PARAM_BY_KEY,
+  KIT_KEY_FIELD_DEFS,
+  kitKeyParamId,
+  getKitParamValue,
+  setKitParamValue,
+  formatKitParamValue,
+  encodeKitParamMessages,
   formatSlotIndex,
   formatFixedKey,
   formatSigned50,
@@ -33,11 +33,10 @@ import {
   computeKitChecksum,
   computeOutputChecksum,
   getKitKey,
-  setKitKeyField,
   createInitKit,
   cloneKit,
+  normalizeHardwareName,
   writeNameToBytes,
-  encodeKitParamSysEx,
   encodeKitSysEx,
   encodeRequestKit,
   encodeKitProgramChange,
@@ -51,8 +50,20 @@ import {
   toHex,
 } from './xd5-midi.js';
 import * as kitBankStoreMod from './kit-bank-store.js';
+import { createMemoryMap } from '../common/memory-map.js';
 
-const { KIT_GROUP_SIZE, createEmptyKitSlot, sanitizeFilename } = kitBankStoreMod;
+const { sanitizeFilename } = kitBankStoreMod;
+
+const memory = createMemoryMap({
+  totalSlots: TOTAL_KITS,
+  slotKind: ({ id }) => (id === KIT_SCRATCH_SLOT ? 'scratch' : 'user'),
+  formatCode: ({ id }) => formatKitCode(id),
+  formatPatchOption: (s, { mode }) =>
+    s.kind === 'scratch' && mode === 'fetch' ? `${s.code} (Scratch)` : s.code,
+  rangeInfo: { id: 0, label: 'Kits K01–K15', shortLabel: '1-15' },
+  userBadge: 'KIT',
+  nonSlotLed: { digits: 'K16', scratchBadge: 'SCR', badgeClass: 'scratch' },
+});
 
 const SUBMIX_COLORS = [
   '#e85a4a', // A
@@ -66,61 +77,6 @@ const SUBMIX_COLORS = [
 ];
 
 const BLACK_SEMITONES = new Set([1, 3, 6, 8, 10]);
-
-const KEY_FIELDS = [
-  {
-    field: 'single',
-    label: 'Single Voice',
-    badge: 'P57',
-    paramNo: KIT_PARAM_SINGLE,
-    min: 0,
-    max: 63,
-    bipolar: false,
-    title: 'Single percussion voice (A-1–D-16) assigned to this key',
-  },
-  {
-    field: 'pitch',
-    label: 'Pitch Note',
-    badge: 'P58',
-    paramNo: KIT_PARAM_PITCH,
-    min: 0,
-    max: 115,
-    bipolar: false,
-    title: 'Playback pitch note (C-2–G7) triggered for this key',
-  },
-  {
-    field: 'tune',
-    label: 'Fine Tune',
-    badge: 'P59',
-    paramNo: KIT_PARAM_TUNE,
-    min: 0,
-    max: 100,
-    bipolar: true,
-    title: 'Fine tuning offset (−50 to +50) for this key',
-  },
-  {
-    field: 'level',
-    label: 'Key Level',
-    badge: 'P60',
-    paramNo: KIT_PARAM_LEVEL,
-    min: 0,
-    max: 100,
-    bipolar: false,
-    title: 'Output level (0 = muted/silent, 1–100 = active) for this key',
-  },
-  {
-    field: 'submix',
-    label: 'Submix Bus',
-    badge: 'P61',
-    paramNo: KIT_PARAM_SUBMIX,
-    min: 0,
-    max: 7,
-    bipolar: false,
-    title: 'Submix bus A–H (routed to Stereo Pan or Individual Outs I1–I6 via Output Patch)',
-  },
-];
-
-const KIT_COMMON_BY_KEY = new Map(KIT_COMMON_PARAMETERS.map((p) => [p.key, p]));
 
 export function createKitDriver({ getSingleName }) {
   let kitCtx = null;
@@ -155,21 +111,10 @@ export function createKitDriver({ getSingleName }) {
     outPatchLabel: null,
     btnFetchOut: null,
     btnStoreOut: null,
-    storeSlotSelect: null,
-    fetchPresetSelect: null,
   };
 
   function getActiveChannel() {
     return kitCtx?.state?.channel || Number(document.getElementById('midi-channel')?.value) || 1;
-  }
-
-  function isWritableKitOrigin(origin) {
-    return (
-      origin?.kind === 'ram' &&
-      typeof origin.slotIndex === 'number' &&
-      origin.slotIndex >= 0 &&
-      origin.slotIndex < KIT_SCRATCH_SLOT
-    );
   }
 
   function formatSingleOption(slotIdx) {
@@ -379,10 +324,10 @@ export function createKitDriver({ getSingleName }) {
     host.innerHTML = '';
     dom.keyFieldEls.clear();
 
-    for (const def of KEY_FIELDS) {
+    for (const def of KIT_KEY_FIELD_DEFS) {
       const row = document.createElement('div');
       row.className = 'param-slider-row';
-      row.title = def.title;
+      row.title = def.hint;
 
       const labelRow = document.createElement('div');
       labelRow.className = 'param-label-row';
@@ -415,28 +360,17 @@ export function createKitDriver({ getSingleName }) {
 
       const applyField = (rawVal, isFinal, { fromBadge = false } = {}) => {
         if (!kitCtx || kitCtx.state.comparingOriginal) return;
-        const { value, changed } = setKitKeyField(kitCtx.state.patch, selectedKey, def.field, rawVal);
         if (!fromBadge) keyStash.delete(`${selectedKey}:${def.field}`);
-        if (changed) {
-          kitCtx.markScratchChanged();
-        }
-        syncKitCustomUi(kitCtx, kitCtx.displayedPatch());
-        const ch = getActiveChannel();
-        kitCtx.scheduleLiveEdit(
-          `kit:${selectedKey}:${def.field}`,
-          () => encodeKitParamSysEx(ch, def.paramNo, selectedKey, value),
-          `10H Key ${formatKitKeyNote(selectedKey)} ${def.label} = ${formatKeyFieldValue(def.field, value)}`,
-          value,
-          isFinal
-        );
+        kitCtx.onParamEdit(kitKeyParamId(selectedKey, def.field), rawVal, {
+          isFinal,
+          fromBadge,
+        });
       };
 
       slider.addEventListener('input', () => applyField(Number(slider.value), false));
       slider.addEventListener('change', () => applyField(Number(slider.value), true));
       slider.addEventListener('dblclick', () => {
-        const defVal =
-          def.field === 'pitch' ? 60 : def.field === 'tune' ? 50 : def.field === 'level' ? 95 : 0;
-        applyField(defVal, true);
+        applyField(def.defaultVal, true);
       });
 
       badge.addEventListener('click', (e) => {
@@ -445,8 +379,9 @@ export function createKitDriver({ getSingleName }) {
         e.preventDefault();
         e.stopPropagation();
         const k = `${selectedKey}:${def.field}`;
-        const cur = getKitKey(kitCtx.state.patch, selectedKey)[def.field];
-        const clean = getKitKey(kitCtx.state.cleanPatch, selectedKey)[def.field];
+        const paramId = kitKeyParamId(selectedKey, def.field);
+        const cur = kitCtx.getParam(paramId);
+        const clean = getKitParamValue(kitCtx.state.cleanPatch, paramId);
         if (cur !== clean) {
           keyStash.set(k, cur);
           applyField(clean, true, { fromBadge: true });
@@ -581,12 +516,13 @@ export function createKitDriver({ getSingleName }) {
     }
 
     // Update 5 Selected Key inspector sliders & 3-state A/B badges
-    for (const def of KEY_FIELDS) {
+    for (const def of KIT_KEY_FIELD_DEFS) {
       const refs = dom.keyFieldEls.get(def.field);
       if (!refs) continue;
-      const v = keyData[def.field];
-      const cleanV = cleanKeyData[def.field];
-      const liveV = getKitKey(ctx.state.patch, selectedKey)[def.field];
+      const paramId = kitKeyParamId(selectedKey, def.field);
+      const v = getKitParamValue(activeKit, paramId);
+      const cleanV = getKitParamValue(ctx.state.cleanPatch, paramId);
+      const liveV = getKitParamValue(ctx.state.patch, paramId);
       const stashKey = `${selectedKey}:${def.field}`;
 
       refs.slider.value = String(v);
@@ -700,33 +636,19 @@ export function createKitDriver({ getSingleName }) {
     });
     dom.btnPasteKey?.addEventListener('click', () => {
       if (!copiedKeyData || ctx.state.comparingOriginal) return;
-      const ch = getActiveChannel();
-      for (const def of KEY_FIELDS) {
+      for (const def of KIT_KEY_FIELD_DEFS) {
         const val = copiedKeyData[def.field];
-        setKitKeyField(ctx.state.patch, selectedKey, def.field, val);
         keyStash.delete(`${selectedKey}:${def.field}`);
-        if (ctx.state.midiOut) {
-          ctx.sendRawMidi(encodeKitParamSysEx(ch, def.paramNo, selectedKey, val));
-        }
+        ctx.onParamEdit(kitKeyParamId(selectedKey, def.field), val, { isFinal: true });
       }
-      ctx.markScratchChanged();
-      syncKitCustomUi(ctx, ctx.displayedPatch());
       ctx.setActionStatus(`Pasted drum mapping onto ${formatKitKeyNote(selectedKey)}`, 'ok');
     });
     dom.btnMuteKey?.addEventListener('click', () => {
       if (ctx.state.comparingOriginal) return;
-      const cur = getKitKey(ctx.state.patch, selectedKey);
-      const nextLvl = cur.level === 0 ? 95 : 0;
-      setKitKeyField(ctx.state.patch, selectedKey, 'level', nextLvl);
+      const lvlId = kitKeyParamId(selectedKey, 'level');
+      const nextLvl = ctx.getParam(lvlId) === 0 ? 95 : 0;
       keyStash.delete(`${selectedKey}:level`);
-      ctx.markScratchChanged();
-      if (ctx.state.midiOut) {
-        ctx.sendRawMidi(
-          encodeKitParamSysEx(getActiveChannel(), KIT_PARAM_LEVEL, selectedKey, nextLvl),
-          `10H Key ${formatKitKeyNote(selectedKey)} Level = ${nextLvl}`
-        );
-      }
-      syncKitCustomUi(ctx, ctx.displayedPatch());
+      ctx.onParamEdit(lvlId, nextLvl, { isFinal: true });
     });
     dom.btnEditSingle?.addEventListener('click', () => {
       const k = getKitKey(ctx.displayedPatch(), selectedKey);
@@ -936,16 +858,6 @@ export function createKitDriver({ getSingleName }) {
 
     bankStore: {
       module: kitBankStoreMod,
-      getSlotKeys: () => Array.from({ length: KIT_GROUP_SIZE }, (_, i) => i),
-      getSlot: (bank, key) => bank.slots[key],
-      setSlot: (bank, key, slotObj) => {
-        bank.slots[key] = slotObj;
-      },
-      makeBlankSlot: () => createEmptyKitSlot(),
-      getSlotPatch: (slot) => slot.patch,
-      setSlotPatch: (slot, patch) => {
-        slot.patch = patch;
-      },
       getSyxExportInfo: (bank, bytes) => {
         const count = bytes.length / KIT_SYSEX_LENGTH;
         const filename = `${sanitizeFilename(bank.name || 'xd5-kits').replace(/\.json$/i, '')}.syx`;
@@ -956,74 +868,17 @@ export function createKitDriver({ getSingleName }) {
       },
     },
 
-    addressing: {
-      getRangeInfo: () => ({ id: 0, label: 'Kits K01–K15', shortLabel: '1-15' }),
-      getSlotMeta: (_bank, key) => {
-        const code = formatKitCode(key);
-        return {
-          code,
-          numText: code,
-          archiveNumText: code,
-          addr: { slotIndex: key, code },
-        };
-      },
-      isWritableOrigin: isWritableKitOrigin,
-      originToGroupSlotKey: (_bank, origin) =>
-        isWritableKitOrigin(origin) ? origin.slotIndex : null,
-      originToAddress: (origin) => ({ slotIndex: origin.slotIndex }),
-      addressToGroupSlotKey: (_bank, addr) =>
-        addr.slotIndex >= 0 && addr.slotIndex < KIT_GROUP_SIZE ? addr.slotIndex : null,
-      formatOriginCode: (origin) => formatKitCode(origin.slotIndex),
-      addressToOrigin: (addr, name) => {
-        const code = formatKitCode(addr.slotIndex);
-        return {
-          kind: 'ram',
-          slotIndex: addr.slotIndex,
-          label: name ? `${code} · ${name}` : code,
-        };
-      },
-      makeNonRamOrigin: (kind, label) => ({ kind, slotIndex: null, label }),
-      formatOriginLed: (origin) => {
-        if (origin?.kind === 'ram' && typeof origin.slotIndex === 'number') {
-          return { digits: formatKitCode(origin.slotIndex), badge: 'KIT', badgeClass: 'ram' };
-        }
-        if (origin?.kind === 'scratch') {
-          return { digits: 'K16', badge: 'SCR', badgeClass: 'scratch' };
-        }
-        return { digits: 'K16', badge: 'SCR', badgeClass: 'scratch' };
-      },
-      getDefaultInitialOrigin: (bank) => {
-        const firstPop = bank.slots.findIndex((s) => s && !s.empty);
-        if (firstPop >= 0) {
-          return {
-            patch: cloneKit(bank.slots[firstPop].patch),
-            origin: { kind: 'ram', slotIndex: firstPop, label: formatKitCode(firstPop) },
-          };
-        }
-        return {
-          patch: createInitKit('std'),
-          origin: { kind: 'init', slotIndex: null, label: 'Init Kit' },
-        };
-      },
-    },
+    memory,
 
     patch: {
-      separateName: false,
+      normalizeHardwareName,
+      compareBytesLength: RAW_KIT_BYTES - 1,
       createDefault: () => createInitKit('std'),
       clone: cloneKit,
-      getName: (kit) => kit.name || '',
       setName: (kit, name) => {
         kit.name = String(name ?? '').slice(0, 10);
         writeNameToBytes(kit.bytes, kit.name);
         kit.bytes[RAW_KIT_BYTES - 1] = computeKitChecksum(kit.bytes);
-      },
-      isModified: (a, b) => {
-        if (!a?.bytes || !b?.bytes) return false;
-        if ((a.name || '').trimEnd() !== (b.name || '').trimEnd()) return true;
-        for (let i = 0; i < RAW_KIT_BYTES - 1; i++) {
-          if (a.bytes[i] !== b.bytes[i]) return true;
-        }
-        return false;
       },
       encodePreviewSyx: (kit) => {
         const bytes = encodeKitSysEx(kit, KIT_SCRATCH_SLOT, { channel: getActiveChannel() });
@@ -1035,7 +890,7 @@ export function createKitDriver({ getSingleName }) {
         };
       },
       encodeSingleSyx: (kit, origin, name) => {
-        const slotIdx = isWritableKitOrigin(origin) ? origin.slotIndex : 0;
+        const slotIdx = memory.isWritableOrigin(origin) ? origin.id : 0;
         const copy = cloneKit(kit);
         copy.name = name || copy.name || 'XD5 Kit';
         const bytes = encodeKitSysEx(copy, slotIdx, { channel: getActiveChannel() });
@@ -1047,35 +902,23 @@ export function createKitDriver({ getSingleName }) {
         const label = `Import ${fileName.replace(/\.syx$/i, '').slice(0, 18)}`;
         return {
           patch: kit,
-          origin: { kind: 'import', slotIndex: null, label },
+          origin: memory.makeNonSlotOrigin('import', label),
           statusMsg: `Imported Kit "${kit.name || fileName}" into Scratch`,
         };
       },
     },
 
     params: {
-      list: KIT_COMMON_PARAMETERS,
-      getId: (p) => p.key,
+      list: KIT_PARAMETERS,
       getDomId: (p) => `kit-ctrl-${p.key}`,
-      getContainer: () => document.getElementById('ctrl-kit-common'),
+      getContainer: (p) => (p.customUi ? null : document.getElementById('ctrl-kit-common')),
       getBadgeText: (p) => `P${p.paramNo}`,
       getCompactBadgeText: (p) => `P${p.paramNo}`,
-      getTooltip: (p) => `P${p.paramNo} · ${p.name} — ${p.description}`,
-      formatValue: (p, val) => (p.options ? p.options[val] ?? String(val) : String(val)),
-      getDefaultValue: (p, defKit) => defKit.bytes[p.byte] & 0x7f,
-      getValue: (kit, key) => {
-        const p = KIT_COMMON_BY_KEY.get(key);
-        return p ? kit.bytes[p.byte] & 0x7f : 0;
-      },
-      setValue: (kit, key, val) => {
-        const p = KIT_COMMON_BY_KEY.get(key);
-        if (!p) return { value: 0, changed: false };
-        const clamped = Math.max(p.min, Math.min(p.max, Math.round(Number(val) || 0)));
-        const prev = kit.bytes[p.byte] & 0x7f;
-        kit.bytes[p.byte] = clamped;
-        kit.bytes[RAW_KIT_BYTES - 1] = computeKitChecksum(kit.bytes);
-        return { value: clamped, changed: prev !== clamped };
-      },
+      getTooltip: (p) => `P${p.paramNo} · ${p.name} — ${p.hint}`,
+      formatValue: formatKitParamValue,
+      getValue: getKitParamValue,
+      setValue: setKitParamValue,
+      onAfterEdit: (ctx) => syncKitCustomUi(ctx, ctx.displayedPatch()),
     },
 
     initTemplates: [
@@ -1102,11 +945,11 @@ export function createKitDriver({ getSingleName }) {
       const rand = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
       for (let midi = 35; midi <= 59; midi++) {
         const idx = midi - KIT_FIRST_MIDI_NOTE;
-        setKitKeyField(kit, idx, 'single', rand(0, 31));
-        setKitKeyField(kit, idx, 'pitch', rand(52, 68));
-        setKitKeyField(kit, idx, 'tune', rand(42, 58));
-        setKitKeyField(kit, idx, 'level', rand(78, 100));
-        setKitKeyField(kit, idx, 'submix', rand(0, 7));
+        setKitParamValue(kit, kitKeyParamId(idx, 'single'), rand(0, 31));
+        setKitParamValue(kit, kitKeyParamId(idx, 'pitch'), rand(52, 68));
+        setKitParamValue(kit, kitKeyParamId(idx, 'tune'), rand(42, 58));
+        setKitParamValue(kit, kitKeyParamId(idx, 'level'), rand(78, 100));
+        setKitParamValue(kit, kitKeyParamId(idx, 'submix'), rand(0, 7));
       }
       return {
         patch: kit,
@@ -1117,11 +960,15 @@ export function createKitDriver({ getSingleName }) {
 
     midi: {
       editThrottleMs: 28,
+      singleFetchTimeoutMs: 2600,
       groupStoreDelayMs: 220,
       groupFetchTimeoutMs: 2400,
       groupFetchDelayMs: 120,
       groupFetchRetries: 2,
       groupFetchRetryDelayMs: 240,
+
+      encodeParamMessages: (_ctx, kitObj, param) =>
+        encodeKitParamMessages(kitObj, param, { channel: getActiveChannel() }),
 
       sendLiveScratch: (ctx, kit, { label = 'Kit Scratch', quiet = false } = {}) => {
         if (!ctx.state.midiOut) return false;
@@ -1136,24 +983,11 @@ export function createKitDriver({ getSingleName }) {
         return ok1 && ok2;
       },
 
-      onLiveParamEdit: (ctx, key, value, { isFinal }) => {
-        const p = KIT_COMMON_BY_KEY.get(key);
-        if (!p) return;
-        const ch = getActiveChannel();
-        ctx.scheduleLiveEdit(
-          `kit-common:${key}`,
-          () => encodeKitParamSysEx(ch, p.paramNo, 0, value),
-          `10H P${p.paramNo} ${p.name} = ${p.options ? p.options[value] : value}`,
-          String(value),
-          isFinal
-        );
-      },
-
       storeSlotToHardware: (ctx, addr, hwPatch, { name, isEmpty, isGroupStore } = {}) => {
         if (!ctx.state.midiOut) return false;
         const ch = getActiveChannel();
-        const frame = encodeKitSysEx(hwPatch, addr.slotIndex, { channel: ch });
-        const code = formatKitCode(addr.slotIndex);
+        const frame = encodeKitSysEx(hwPatch, addr.id, { channel: ch });
+        const code = formatKitCode(addr.id);
         const prefix = isGroupStore ? 'Group Store 20H ->' : 'Store 20H ->';
         const ok = ctx.sendRawMidi(
           frame,
@@ -1161,8 +995,8 @@ export function createKitDriver({ getSingleName }) {
         );
         if (ok && !isGroupStore) {
           ctx.sendRawMidi(
-            encodeKitProgramChange(ch, addr.slotIndex),
-            `Program Change -> Kit ${code} (PC ${64 + addr.slotIndex})`
+            encodeKitProgramChange(ch, addr.id),
+            `Program Change -> Kit ${code} (PC ${64 + addr.id})`
           );
         }
         return ok;
@@ -1171,37 +1005,25 @@ export function createKitDriver({ getSingleName }) {
       selectOnSynth: (ctx, target) => {
         const ch = getActiveChannel();
         ctx.sendRawMidi(
-          encodeKitProgramChange(ch, target.slotIndex),
-          `Select Kit ${target.label} (PC ${64 + target.slotIndex})`
+          encodeKitProgramChange(ch, target.id),
+          `Select Kit ${target.label} (PC ${64 + target.id})`
         );
         ctx.setActionStatus(`Selected Kit ${target.label} on XD-5 (Scratch unchanged)`, 'ok');
       },
 
-      requestSingleFetch: (ctx, target) => {
-        if (!ctx.ensureMidiOut()) return;
-        if (!ctx.state.midiIn) {
-          ctx.setActionStatus('Select a From Synth port (XD-5 MIDI OUT) to Fetch', 'error');
-          return;
-        }
-        const req = encodeRequestKit(target.slotIndex, { channel: getActiveChannel() });
-        ctx.sendRawMidi(req, `00H Request Kit ${target.label}`);
-        ctx.setActionStatus(`Waiting for Kit ${target.label} from XD-5…`);
-        ctx.startPendingFetchTimer(`Kit ${target.label}`, 2600);
-      },
-
-      requestGroupSlot: (ctx, addr) => {
-        const code = addr.code || formatKitCode(addr.slotIndex);
-        const req = encodeRequestKit(addr.slotIndex, { channel: getActiveChannel() });
-        ctx.sendRawMidi(req, `Group Fetch Req Kit ${code}`);
+      requestPatch: (ctx, addr, { isGroupFetch }) => {
+        const code = addr.code || addr.label || formatKitCode(addr.id);
+        const req = encodeRequestKit(addr.id, { channel: getActiveChannel() });
+        ctx.sendRawMidi(req, isGroupFetch ? `Group Fetch Req Kit ${code}` : `00H Request Kit ${code}`);
       },
 
       matchGroupFetchReply: (decoded, addr) =>
-        Boolean(decoded && decoded.kitIndex === addr.slotIndex),
+        Boolean(decoded && decoded.kitIndex === addr.id),
 
       extractFetchedSlot: (decoded, addr) => ({
         empty: false,
         patch: decoded.kit,
-        name: decoded.kit.name || formatKitCode(addr.slotIndex),
+        name: decoded.kit.name || formatKitCode(addr.id),
       }),
 
       onMidiMessage: (ctx, event) => {
@@ -1240,8 +1062,8 @@ export function createKitDriver({ getSingleName }) {
             if (ctx.resolveGroupFetch(kitDecoded)) return true;
             const isScratch = kitDecoded.kitIndex === KIT_SCRATCH_SLOT;
             const origin = isScratch
-              ? { kind: 'scratch', slotIndex: null, label: `Fetched K16${kitDecoded.kit.name ? ' · ' + kitDecoded.kit.name : ''}` }
-              : { kind: 'ram', slotIndex: kitDecoded.kitIndex, label: `${code}${kitDecoded.kit.name ? ' · ' + kitDecoded.kit.name : ''}` };
+              ? memory.makeNonSlotOrigin('scratch', `Fetched K16${kitDecoded.kit.name ? ' · ' + kitDecoded.kit.name : ''}`)
+              : memory.makeSlotOrigin(kitDecoded.kitIndex, kitDecoded.kit.name);
             ctx.handleFetchedPatch({
               patch: kitDecoded.kit,
               origin,
@@ -1256,47 +1078,6 @@ export function createKitDriver({ getSingleName }) {
           return false;
         }
         return false;
-      },
-    },
-
-    dialogs: {
-      populateStaticSelects: (ctx, el) => {
-        dom.storeSlotSelect = ctx.byId('store-slot-select');
-        dom.fetchPresetSelect = ctx.byId('fetch-preset-select');
-        if (dom.storeSlotSelect) {
-          dom.storeSlotSelect.innerHTML = '';
-          for (let i = 0; i < KIT_GROUP_SIZE; i++) {
-            const opt = document.createElement('option');
-            opt.value = String(i);
-            opt.textContent = formatKitCode(i);
-            dom.storeSlotSelect.appendChild(opt);
-          }
-        }
-        if (dom.fetchPresetSelect) {
-          dom.fetchPresetSelect.innerHTML = '';
-          for (let i = 0; i < TOTAL_KITS; i++) {
-            const opt = document.createElement('option');
-            opt.value = String(i);
-            opt.textContent = i === KIT_SCRATCH_SLOT ? `${formatKitCode(i)} (Scratch)` : formatKitCode(i);
-            dom.fetchPresetSelect.appendChild(opt);
-          }
-        }
-      },
-      prepareStoreDialog: (ctx) => {
-        const idx = isWritableKitOrigin(ctx.state.origin) ? ctx.state.origin.slotIndex : 0;
-        if (dom.storeSlotSelect) dom.storeSlotSelect.value = String(idx);
-      },
-      readStoreDialogTarget: () => {
-        const idx = Math.max(0, Math.min(KIT_GROUP_SIZE - 1, Number(dom.storeSlotSelect?.value) || 0));
-        return { addr: { slotIndex: idx } };
-      },
-      prepareFetchDialog: (ctx) => {
-        const idx = isWritableKitOrigin(ctx.state.origin) ? ctx.state.origin.slotIndex : 0;
-        if (dom.fetchPresetSelect) dom.fetchPresetSelect.value = String(idx);
-      },
-      readFetchDialogTarget: () => {
-        const idx = Math.max(0, Math.min(TOTAL_KITS - 1, Number(dom.fetchPresetSelect?.value) || 0));
-        return { slotIndex: idx, label: formatKitCode(idx) };
       },
     },
 
@@ -1330,8 +1111,8 @@ export function createKitDriver({ getSingleName }) {
         if (ctx.state.midiOut) {
           const ch = getActiveChannel();
           const targetIdx =
-            isWritableKitOrigin(ctx.state.origin) && !ctx.state.scratchDirty
-              ? ctx.state.origin.slotIndex
+            memory.isWritableOrigin(ctx.state.origin) && !ctx.state.scratchDirty
+              ? ctx.state.origin.id
               : KIT_SCRATCH_SLOT;
           ctx.sendRawMidi(
             encodeKitProgramChange(ch, targetIdx),

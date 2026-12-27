@@ -356,7 +356,7 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
 }
 
 function renderWorkspacePaneHtml(driver, idPrefix = '') {
-  const { meta, chrome, initTemplates = [] } = driver;
+  const { meta, chrome, initTemplates = [], midi: midiApi = {} } = driver;
   const synthName = meta.synthName;
   const supportsRanges = meta.supportsRanges !== false;
   const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
@@ -437,7 +437,7 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
       </div>
 
       <div class="toolbar-right">
-        <button id="btn-resend" class="btn btn-subtle" title="${esc(chrome.resendBtnTitle || `Re-send the scratch patch to ${synthName}`)}">Resend</button>
+        <button id="btn-resend" class="btn btn-subtle" title="${esc((chrome.resendBtnTitle || `Re-send the scratch patch to ${synthName}`) + (midiApi.encodeParamMessages ? ' · Option/Alt-click to resend as individual parameter changes' : ''))}">Resend</button>
         <button id="btn-store-origin" class="btn btn-primary" title="Save scratch patch to Group slot and store to ${esc(synthName)}">
           <span id="store-origin-label">Store</span>
         </button>
@@ -582,7 +582,7 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
   const supportsRanges = meta.supportsRanges !== false;
   const supportsStoreToRange =
     meta.supportsStoreToRange !== undefined ? Boolean(meta.supportsStoreToRange) : supportsRanges;
-  const hasEditBufFetch = Boolean(midiApi.requestEditBufferFetch);
+  const hasEditBufFetch = Boolean(midiApi.requestEditBufferFetch || midiApi.requestEditBuffer);
 
   const storeCfg = chrome.storeDialog || {};
   const storePickerHtml =

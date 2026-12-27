@@ -70,7 +70,7 @@
 
 <span class="cm">2) 10H — Single Parameter Send (Host -&gt; K4, 10 bytes — live edit)</span>
 <span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">10 00 04</span> &lt;paramNo&gt; &lt;((subIdx &amp; 3) &lt;&lt; 1) | ((val &gt;&gt; 7) &amp; 1)&gt; &lt;val &amp; 7FH&gt; <span class="hi">F7</span>
-<span class="cm">   subIdx = 0..3 selects Source 1..4 (or DCF 1..2 = 0..1); bit 0 of byte 7 carries bit 7 of 8-bit values (e.g. Wave 0..255)!</span>
+<span class="cm">   subIdx = 0..3 selects Source 1..4; for Filters DCF1/DCF2, Kawai uses source-pair addressing: 0/1 = F1 (00H/02H), 2/3 = F2 (04H/06H)! Bit 0 carries value MSB (Wave 0..255).</span>
 
 <span class="cm">3) 20H — One Single Data Dump (Host &lt;-&gt; K4, 140 bytes) — writes Internal/External slot</span>
 <span class="hi">F0 40</span> &lt;ch&gt; <span class="hi">20 00 04</span> &lt;sub1: 00/02&gt; &lt;sub2: 00..3F&gt; &lt;131 bytes s0..s130&gt; <span class="hi">F7</span>
@@ -137,9 +137,13 @@
   <div class="callout-title"><span class="callout-tag">Hardware Quirk</span> Source Mutes (<code>s14</code>) Have No <code>10H</code> Live Parameter Number</div>
   <p>Unlike every other Single parameter, Kawai omitted <code>s14</code> (Source 1–4 Mutes) from the <code>10H</code> Single Parameter Send table. Editors must transmit a full 140-byte <code>23H</code> Single Edit Buffer Dump whenever a Source Mute is toggled.</p>
 </div>
+<div class="callout errata">
+  <div class="callout-title"><span class="callout-tag">Kawai 10H Addressing Quirk</span> Filter 2 Uses <code>subIdx = 2</code> (<code>sub2 = 04H</code>), Not <code>subIdx = 1</code> (<code>02H</code>)</div>
+  <p>In Kawai's <code>10H</code> Single Parameter Send (<code>sub2 = 00000ssd</code>), <code>ss</code> selects the source index (`0..3` = S1..S4). Because S1/S2 feed DCF 1 and S3/S4 feed DCF 2, DCF 1 uses <code>ss = 0</code> (<code>sub2 = 00H</code>; <code>02H</code> also maps to DCF 1) and <strong>DCF 2 requires <code>ss = 2</code> (<code>sub2 = 04H</code>)</strong> — verified on Kawai XD-5 hardware.</p>
+</div>
 <div class="callout quirk">
-  <div class="callout-title"><span class="callout-tag">Hardware Quirk</span> Source Mode Disables S3/S4 &amp; Voice Polyphony Halves</div>
-  <p>In <code>Normal</code> (2-Source) mode only Sources 1 &amp; 2 sound (16-voice polyphony); switching to <code>Twin</code> or <code>Double</code> enables Sources 3 &amp; 4 at 8-voice polyphony. Note also that K4 (keyboard) has a built-in FX unit (<code>s11</code> = Effect 1–16) whereas K4r (rack) replaces that byte with Submix Output Select <code>A–H</code> (0..7).</p>
+  <div class="callout-title"><span class="callout-tag">Hardware Quirk — Verified</span> Source Mode Routing (Normal / Twin / Double) &amp; Polyphony</div>
+  <p><code>Normal</code> (0): <code>S1+S2 → DCF 1</code> (16-voice poly; S3/S4 &amp; DCF 2 unused). <code>Twin</code> (1): <code>S1+S2 → DCF 1</code> and <code>S3+S4 → DCF 2</code> independently in parallel (8-voice poly). <code>Double</code> (2): <code>S1+S2+S3+S4 → DCF 1 → DCF 1</code> cascaded for a steeper, peakier slope (8-voice poly; Kawai's Owner's Manual diagram is literal — DCF 2 is unused). Also note that K4 (keyboard) has a built-in FX unit (<code>s11</code> = Effect 1–16) whereas K4r (rack) replaces that byte with Submix Output Select <code>A–H</code> (0..7).</p>
 </div>
 
 </section>

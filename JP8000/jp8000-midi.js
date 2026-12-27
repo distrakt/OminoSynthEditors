@@ -207,8 +207,46 @@ export function formatSemitones(v) {
   return `${Number(v) || 0} st`;
 }
 
-// ==================== CORE PARAMETER TABLE (BYTES 16..73 + SWITCHES 152, 155) ====================
-export const PARAMETERS = [
+export function formatSignedAssign(v) {
+  const n = Math.round(Number(v) || 0);
+  return n > 0 ? `+${n}` : String(n);
+}
+
+export function formatParamValue(param, val, patch = null) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return String(val);
+  if (def.key === 'osc2fine') {
+    const rangeVal = patch ? getParamValue(patch, PARAM_BY_KEY.get('osc2range')) : 25;
+    return formatOsc2Fine(val, rangeVal);
+  }
+  if (def.key === 'amplfo1') {
+    const panMode = patch ? getParamValue(patch, PARAM_BY_KEY.get('panmode')) : 0;
+    return formatPanDepth(val, panMode);
+  }
+  if (def.formatValue) return def.formatValue(val);
+  if (def.options) return def.options[val] ?? String(val);
+  return String(val);
+}
+
+// Ribbon Assign offsets: targets 0..38 at bytes 74..151 (2B each); byte 152 = Bend Sw; target 39 (Porta) at 153..154
+export function getRibbonTargetByteIndex(targetIdx) {
+  if (targetIdx < 39) return 74 + targetIdx * 2;
+  return 153;
+}
+
+// Velocity Assign offsets: byte 155 = Vel Sw; targets 0..39 at bytes 156..235 (2B each)
+export function getVelocityTargetByteIndex(targetIdx) {
+  return 156 + targetIdx * 2;
+}
+
+export function modAssignParamKey(kind, targetIdx) {
+  const t = MOD_ASSIGN_TARGETS[targetIdx];
+  if (!t) return '';
+  return `${kind === 'ribbon' ? 'rib' : 'vel'}_${t.key}`;
+}
+
+// ==================== CORE PARAMETER TABLE (60 DIRECT + 40 RIBBON + 40 VELOCITY = 140) ====================
+const DIRECT_PARAMETERS = [
   // ---- OSC 1 (Hero) ----
   { key: 'osc1wave', name: 'OSC 1 Waveform', shortName: 'Waveform', byte: 30, min: 0, max: 6, control: 'slider', options: OSC1_WAVES, container: 'ctrl-osc1', hint: 'JP-8000 Super Saw, Tri Mod, Noise, Feedback Osc, Square, Saw, Tri' },
   { key: 'osc1ctrl1', name: 'OSC 1 Control 1', shortName: 'Detune', byte: 31, min: 0, max: 127, cc: 4, control: 'slider', container: 'ctrl-osc1', hint: 'Context-dependent: Super Saw Detune, Tri Mod Depth, Feedback Harmonics, Square PW' },
@@ -290,6 +328,59 @@ export const PARAMETERS = [
   { key: 'ribbendsw', name: 'Ribbon Bend Switch', shortName: 'Ribbon Pitch Bend', byte: 152, min: 0, max: 1, control: 'toggle', container: 'ctrl-dd-rib-head', hint: 'Allow Ribbon Controller to also control Pitch Bend' },
 ];
 
+const RIBBON_ASSIGN_PARAMETERS = MOD_ASSIGN_TARGETS.map((t, i) => {
+  const byte = getRibbonTargetByteIndex(i);
+  return {
+    key: `rib_${t.key}`,
+    name: `Ribbon → ${t.name}`,
+    shortName: t.name,
+    byte,
+    size: 2,
+    min: -t.maxAbs,
+    max: t.maxAbs,
+    bipolar: true,
+    control: 'slider',
+    customUi: true,
+    modAssignKind: 'ribbon',
+    modAssignIdx: i,
+    formatValue: formatSignedAssign,
+    transport: 'param-sysex',
+    wireKey: `dt1:${byte}`,
+  };
+});
+
+const VELOCITY_ASSIGN_PARAMETERS = MOD_ASSIGN_TARGETS.map((t, i) => {
+  const byte = getVelocityTargetByteIndex(i);
+  return {
+    key: `vel_${t.key}`,
+    name: `Velocity → ${t.name}`,
+    shortName: t.name,
+    byte,
+    size: 2,
+    min: -t.maxAbs,
+    max: t.maxAbs,
+    bipolar: true,
+    control: 'slider',
+    customUi: true,
+    modAssignKind: 'velocity',
+    modAssignIdx: i,
+    formatValue: formatSignedAssign,
+    transport: 'param-sysex',
+    wireKey: `dt1:${byte}`,
+  };
+});
+
+export const PARAMETERS = [
+  ...DIRECT_PARAMETERS.map((p) => ({
+    ...p,
+    size: 1,
+    transport: 'param-sysex',
+    wireKey: `dt1:${p.byte}`,
+  })),
+  ...RIBBON_ASSIGN_PARAMETERS,
+  ...VELOCITY_ASSIGN_PARAMETERS,
+];
+
 export const PARAM_BY_KEY = new Map(PARAMETERS.map((p) => [p.key, p]));
 export const PARAM_BY_BYTE = new Map(PARAMETERS.map((p) => [p.byte, p]));
 export const PARAM_BY_CC = new Map(PARAMETERS.filter((p) => p.cc !== undefined).map((p) => [p.cc, p]));
@@ -319,53 +410,57 @@ export function writeNameToBytes(bytes, name) {
 }
 
 export function getParamValue(patch, param) {
-  let v = patch.bytes[param.byte] & 0x7f;
-  if (v < param.min) v = param.min;
-  if (v > param.max) v = param.max;
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return 0;
+  if (def.size === 2) {
+    const raw = ((patch.bytes[def.byte] & 0x01) << 7) | (patch.bytes[def.byte + 1] & 0x7f);
+    const signed = raw - 127;
+    return Math.max(def.min, Math.min(def.max, signed));
+  }
+  let v = patch.bytes[def.byte] & 0x7f;
+  if (v < def.min) v = def.min;
+  if (v > def.max) v = def.max;
   return v;
 }
 
 export function setParamValue(patch, param, rawVal) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def) return 0;
+  if (def.size === 2) {
+    const clamped = Math.max(def.min, Math.min(def.max, Math.round(Number(rawVal) || 0)));
+    const raw = clamped + 127; // 0..254 (0x00..0xFE)
+    patch.bytes[def.byte] = (raw >> 7) & 0x01;
+    patch.bytes[def.byte + 1] = raw & 0x7f;
+    updateActiveIndicators(patch);
+    return clamped;
+  }
   let v = Math.round(Number(rawVal) || 0);
-  if (v < param.min) v = param.min;
-  if (v > param.max) v = param.max;
-  patch.bytes[param.byte] = v & 0x7f;
+  if (v < def.min) v = def.min;
+  if (v > def.max) v = def.max;
+  patch.bytes[def.byte] = v & 0x7f;
+  if (def.byte === 67 || def.byte === 68 || def.byte === 152 || def.byte === 155) {
+    updateActiveIndicators(patch);
+  }
   return v;
-}
-
-// Ribbon Assign offsets: targets 0..38 at bytes 74..151 (2B each); byte 152 = Bend Sw; target 39 (Porta) at 153..154
-export function getRibbonTargetByteIndex(targetIdx) {
-  if (targetIdx < 39) return 74 + targetIdx * 2;
-  return 153;
-}
-
-// Velocity Assign offsets: byte 155 = Vel Sw; targets 0..39 at bytes 156..235 (2B each)
-export function getVelocityTargetByteIndex(targetIdx) {
-  return 156 + targetIdx * 2;
 }
 
 /**
  * Decode a 2-byte JP-8000 signed assign pair (MSB 00..01, LSB 00..7F, centered at 0x7F = 127 -> 0).
  */
 export function getModAssignDepth(patch, kind, targetIdx) {
-  const base = kind === 'ribbon' ? getRibbonTargetByteIndex(targetIdx) : getVelocityTargetByteIndex(targetIdx);
-  const raw = ((patch.bytes[base] & 0x01) << 7) | (patch.bytes[base + 1] & 0x7f);
-  const maxAbs = MOD_ASSIGN_TARGETS[targetIdx]?.maxAbs ?? 127;
-  const signed = raw - 127;
-  return Math.max(-maxAbs, Math.min(maxAbs, signed));
+  return getParamValue(patch, modAssignParamKey(kind, targetIdx));
 }
 
 export function setModAssignDepth(patch, kind, targetIdx, signedVal) {
-  const base = kind === 'ribbon' ? getRibbonTargetByteIndex(targetIdx) : getVelocityTargetByteIndex(targetIdx);
-  const maxAbs = MOD_ASSIGN_TARGETS[targetIdx]?.maxAbs ?? 127;
-  const clamped = Math.max(-maxAbs, Math.min(maxAbs, Math.round(Number(signedVal) || 0)));
-  const raw = clamped + 127; // 0..254 (0x00..0xFE)
-  const msb = (raw >> 7) & 0x01;
-  const lsb = raw & 0x7f;
-  patch.bytes[base] = msb;
-  patch.bytes[base + 1] = lsb;
-  updateActiveIndicators(patch);
-  return { byteIndex: base, msb, lsb, value: clamped };
+  const key = modAssignParamKey(kind, targetIdx);
+  const def = PARAM_BY_KEY.get(key);
+  const value = setParamValue(patch, def, signedVal);
+  return {
+    byteIndex: def.byte,
+    msb: patch.bytes[def.byte] & 0x01,
+    lsb: patch.bytes[def.byte + 1] & 0x7f,
+    value,
+  };
 }
 
 export function countActiveModAssigns(patch, kind) {
@@ -604,6 +699,23 @@ export function encodeParamDt1(rawOffset, dataBytes, { part = 'upper', deviceId 
   const addr = addAddressOffset(tempPatchAddress(part), rawOffset);
   const body = Array.isArray(dataBytes) || dataBytes instanceof Uint8Array ? dataBytes : [dataBytes];
   return buildRolandFrame(CMD_DT1, addr, body, deviceId);
+}
+
+/**
+ * Pure patch-explicit parameter encoder for any canonical parameter in PARAMETERS
+ * (13B DT1 for 1-byte direct params, 14B DT1 for 2-byte Velocity/Ribbon Assign targets).
+ */
+export function encodeParamMessages(patch, param, { part = 'upper', deviceId = DEFAULT_DEVICE_ID } = {}) {
+  const def = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
+  if (!def || !patch?.bytes) return null;
+  if (def.size === 2) {
+    return encodeParamDt1(
+      def.byte,
+      [patch.bytes[def.byte] & 0x01, patch.bytes[def.byte + 1] & 0x7f],
+      { part, deviceId }
+    );
+  }
+  return encodeParamDt1(def.byte, patch.bytes[def.byte] & 0x7f, { part, deviceId });
 }
 
 /**
