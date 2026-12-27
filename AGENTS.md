@@ -2,7 +2,6 @@
 
 ## 1. Repo, Stack & Shared `common/` Architecture
 
-- **Location:** `/Users/poly/src/c/Synthestra/Tools/WebMidiEditors/` (SVN monotree mirrored to GitHub Pages).
 - **Zero-build static web app:** Vanilla HTML, CSS, and ES modules; directly hostable via `python3 -m http.server` or GitHub Pages.
 - **Strictly synth-agnostic `common/` layer** (zero synth names, IDs, or synth-specific conditionals in `common/`):
   - `styles.css` — dark rack-mount `.chassis` with wood side cheeks, red top accent stripe, LEDs, monospace readouts, grid/module/subpanel layout, controls, Hero status pills, two-column sidebar dots, in-place synth status/progress strip, modals, and monitor.
