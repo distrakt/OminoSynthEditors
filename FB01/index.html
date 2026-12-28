@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yamaha FB-01 (Untested) — Web MIDI Editor</title>
+  <link rel="stylesheet" href="../common/styles.css" />
+</head>
+<body>
+  <div class="banner" role="alert">
+    <strong>EXPERIMENTAL — UNTESTED ON REAL HARDWARE:</strong> This Yamaha FB-01 editor was built from the 1986 MIDI specification without a physical FB-01 on hand to verify it. <strong>Back up RAM Banks 1–2 before using Store</strong> (FB-01 stores entire 48-voice banks via Read-Modify-Write). Try live editing and Fetch first — and if you have an FB-01, please run <strong>FB01 &#9662; &rarr; Run Hardware Self-Test&hellip;</strong> and share the report.
+  </div>
+  <div id="editor-root"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -39,6 +39,7 @@
         <a href="#sec-3">3. Wire Protocol</a>
         <a href="#sec-4">4. Patch Memory Map</a>
         <a href="#sec-5">5. Parameter Table</a>
+        <a href="#sec-cc">5b. Sequencing CCs</a>
         <a href="#sec-6">6. Lookup Tables</a>
         <a href="#sec-7">7. Quirks &amp; Errata</a>
         <a href="#sec-8">8. Test Vectors &amp; Init</a>
@@ -229,6 +230,18 @@
 <tr><td class="mono">s89</td><td class="mono">P42 (ss=1)</td><td>DCF2 Sus — Sustain</td><td class="mono">0..100</td><td>DCF 2 envelope sustain level</td></tr>
 <tr><td class="mono">s91</td><td class="mono">P43 (ss=1)</td><td>DCF2 Rel — Release</td><td class="mono">0..100</td><td>DCF 2 envelope release time</td></tr>
 <tr><td class="mono">s93</td><td class="mono">P44 (ss=1)</td><td>DCF2 Vel→Dcy — OnVel → Decay</td><td class="mono">0..100</td><td>Note-On velocity modulation of DCF 2 envelope decay (−50 to +50)</td></tr></tbody>
+        </table></div>
+
+        <h3 id="sec-cc">Sequencing &amp; Expression CCs</h3>
+        <p>Like the K4r, the Kawai XD-5 has <strong>no MIDI CCs for voice or kit synthesis parameters</strong> — live parameter automation requires Kawai SysEx <code>10H</code>. For sequencing dynamics and level control, the XD-5 recognizes:</p>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>MIDI Message / CC</th><th>Function</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">CC 07</td><td>Master Volume</td><td>0..127 — overall channel volume control</td></tr>
+            <tr><td class="mono">RPN 1 (CC 100/101 + 6)</td><td>Master Fine Tune</td><td>Registered Parameter Number 1</td></tr>
+            <tr><td class="mono">Pitch Bend</td><td>Pitch Bend</td><td>Modulates Single pitch</td></tr>
+            <tr><td class="mono">Note Velocity</td><td>Per-Hit Expression</td><td>Primary percussion expression lane — routes per Single to <strong>DCF 1/2 Cutoff</strong>, <strong>DCF Env Depth/Decay</strong>, <strong>S1–4 DCA Level/Attack/Decay</strong>, and Pitch Auto-Bend</td></tr>
+          </tbody>
         </table></div>
       </section>
 

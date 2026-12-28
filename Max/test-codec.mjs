@@ -59,8 +59,6 @@ for (const p of PARAMETERS) {
 function zeroPatch() {
   const p = {};
   for (let id = 2; id <= 36; id++) p[id] = 0;
-  // LFO shape param #19 = 1 (Square) sets Z6 = 0 so all 128 bits are 0
-  p[19] = 1;
   return p;
 }
 
@@ -105,7 +103,7 @@ const singleFieldBitChecks = [
   { id: 7,  val: 1, expect: { 14: 0b00100000 } }, // Z3 OSC ENV INVERT
   { id: 24, val: 1, expect: { 14: 0b01000000 } }, // Z4 FIL ENV INVERT
   // Switch bits Byte F (15): - - ZB ZA Z9 Z8 Z7 Z6
-  { id: 19, val: 0, expect: { 15: 0b00000001 } }, // Z6 LFO SHAPE (1=TRI -> param #19 = 0)
+  { id: 19, val: 1, expect: { 15: 0b00000001 } }, // Z6 LFO SHAPE (verified HW: 0=TRI, 1=SQUARE)
   { id: 5,  val: 1, expect: { 15: 0b00000010 } }, // Z7 LFO OSC
   { id: 16, val: 1, expect: { 15: 0b00000100 } }, // Z8 LFO PULSE
   { id: 29, val: 1, expect: { 15: 0b00001000 } }, // Z9 LFO FILTER

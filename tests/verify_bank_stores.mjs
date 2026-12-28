@@ -56,6 +56,7 @@ const STORES = [
   { label: 'XD5-Kit', path: '../XD5/kit-bank-store.js' },
   { label: 'DeepMind12', path: '../DeepMind12/bank-store.js' },
   { label: 'JP8000', path: '../JP8000/bank-store.js' },
+  { label: 'FB01', path: '../FB01/bank-store.js' },
 ];
 
 const REMOVED_ARCHIVE_EXPORTS = [

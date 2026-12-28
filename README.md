@@ -18,6 +18,7 @@ Each editor puts the ~30–40 most musical "hero" controls right up top, hides t
 | **Kawai XD-5** | [Open Editor](https://distrakt.github.io/WebMidiEditors/XD5/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/XD5/xd5MidiImplementation.html) | 94 Single params · 256 percussion/DC waves · Pitch Auto-Bend · `D-16` scratch · `40H–43H` ACKs |
 | **Behringer DeepMind 12** | [Open Editor](https://distrakt.github.io/WebMidiEditors/DeepMind12/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/DeepMind12/deepmind12MidiImplementation.html) | 242B program · 14-bit NRPN · 4-slot 35-FX rack (LCD order) · 32-step Seq · Follow Knobs |
 | **Roland JP-8000** | [Open Editor](https://distrakt.github.io/WebMidiEditors/JP8000/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/JP8000/jp8000MidiImplementation.html) | Super Saw + dynamic OSC 1 · 2-packet `DT1`/`RQ1` · Upper/Lower Temp · Vel & Ribbon Assign |
+| **Yamaha FB-01** | [Open Editor](https://distrakt.github.io/WebMidiEditors/FB01/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/FB01/fb01MidiImplementation.html) | 4-op / 8-alg FM (YM2164) · 84 params · live SVG alg & FM envelopes · 96 RAM + 240 ROM · 8 Inst buffers |
 
 *(Tip: click any synth's red acronym badge `▾` on the launcher or editor header to jump between editors and MIDI Specs.)*
 

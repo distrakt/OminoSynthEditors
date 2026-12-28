@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yamaha FB-01 — MIDI Implementation &amp; Field Guide</title>
+  <meta name="description" content="Standardized MIDI implementation, 64-byte nibblized SysEx voice &amp; 49-packet 6,363-byte bank dump spec, YM2164 4-op FM operator map, 8 algorithms, and 240 ROM voices for the Yamaha FB-01." />
+  <link rel="stylesheet" href="../common/spec.css" />
+</head>
+<body>
+  <article class="spec-sheet">
+    <header class="spec-header">
+      <div class="spec-header-top">
+        <div class="spec-badge" aria-hidden="true">FB01</div>
+        <div class="spec-title-wrap">
+          <p class="spec-eyebrow">MIDI IMPLEMENTATION &amp; FIELD GUIDE</p>
+          <h1>Yamaha FB-01</h1>
+          <p class="spec-subtitle">8-Voice Multitimbral 4-Operator FM Sound Generator (1986 · YM2164 OPP)</p>
+        </div>
+        <div class="spec-header-actions">
+          <a class="spec-back-link" href="./index.html" target="webmidi-editor-fb01">Open Editor</a>
+          <a class="spec-back-link" href="../index.html" target="webmidi-editors-index">All Synths</a>
+        </div>
+      </div>
+      <div class="spec-meta-row">
+        <span><strong>Source:</strong> Yamaha FB-01/U Owner&#x27;s Manual (pp. 4–29, 44–58, MIDI Impl v1.00, Jan 1986)</span>
+        <span><strong>Verified:</strong> Offline 64B voice / 6,363B bank codec &amp; headless boot suite only &mdash; <strong>untested on physical FB-01 hardware</strong></span>
+      </div>
+    </header>
+
+    <div class="spec-body">
+      <div class="callout errata">
+        <div class="callout-title"><span class="callout-tag">Experimental · Untested</span> Not Yet Verified on Physical Hardware</div>
+        <p>This guide and editor were compiled from the Yamaha FB-01 Owner&rsquo;s Manual (MIDI Impl v1.00, Jan 1986) without a physical FB-01 on hand. Back up RAM Banks 1&ndash;2 before storing (FB-01 stores entire 48-voice banks). If you own an FB-01, please run <strong>FB01 &#9662; &rarr; Run Hardware Self-Test&hellip;</strong> in the editor and share your results.</p>
+      </div>
+      <div class="spec-facts">
+        <div class="fact-card">
+          <div class="fact-label">Mfr / Sub-Status</div>
+          <div class="fact-value">43H / 75H (Yamaha)</div>
+          <div class="fact-sub">System Ch 00H..0FH (default 00H = Ch 1)</div>
+        </div>
+        <div class="fact-card">
+          <div class="fact-label">Voice Memory</div>
+          <div class="fact-value">96 RAM + 240 ROM</div>
+          <div class="fact-sub">7 Banks &times; 48 (1–2 RAM, 3–7 ROM)</div>
+        </div>
+        <div class="fact-card">
+          <div class="fact-label">Edit Buffers</div>
+          <div class="fact-value">8 Instrument Buffers</div>
+          <div class="fact-sub">Inst #1–#8: 08H–0FH dump / 28H–2FH req</div>
+        </div>
+        <div class="fact-card">
+          <div class="fact-label">Live Edit</div>
+          <div class="fact-value">9B Table 2 SysEx</div>
+          <div class="fact-sub">40H..7FH nibblized (lo, hi) per byte</div>
+        </div>
+        <div class="fact-card">
+          <div class="fact-label">Voice / Bank Dumps</div>
+          <div class="fact-value">139B / 6,363B</div>
+          <div class="fact-sub">64B voice (1 pkt) &middot; 48-voice bank (49 pkts)</div>
+        </div>
+        <div class="fact-card">
+          <div class="fact-label">Checksum</div>
+          <div class="fact-value">(-sum) &amp; 7FH</div>
+          <div class="fact-sub">2&#x27;s complement of 7-bit wire bytes per pkt</div>
+        </div>
+      </div>
+
+      <nav class="spec-toc" aria-label="Document sections">
+        <a href="#sec-1">1. Memory &amp; Addressing</a>
+        <a href="#sec-2">2. Connection &amp; Timing</a>
+        <a href="#sec-3">3. Wire Protocol</a>
+        <a href="#sec-4">4. Patch Memory Map</a>
+        <a href="#sec-5">5. Parameter Table</a>
+        <a href="#sec-cc">5b. Sequencing CCs</a>
+        <a href="#sec-6">6. Lookup Tables</a>
+        <a href="#sec-7">7. Quirks &amp; Errata</a>
+        <a href="#sec-8">8. Test Vectors &amp; Init</a>
+      </nav>
+
+      <!-- SECTION 1 -->
+      <section class="spec-section" id="sec-1">
+        <h2><span class="sec-num">1.</span> Memory Architecture &amp; Slot Addressing</h2>
+        <p>The Yamaha FB-01 (1986) is an 8-voice, 8-part multitimbral 4-operator FM sound module built around the <strong>Yamaha YM2164 (OPP)</strong> sound chip (voice-compatible with the Yamaha CX5M SFG-05). It stores <strong>336 voices</strong> across 7 banks of 48 voices plus <strong>20 multitimbral Configurations</strong> (16 RAM + 4 ROM). Because the FB-01 has no front-panel voice editor, all 84 voice parameters are edited via MIDI System Exclusive.</p>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Region</th><th>Front-Panel / Display</th><th>Wire Bank / Index</th><th>Access &amp; Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Voice Bank 1 (RAM 1)</td><td class="mono">1-01 .. 1-48 (Store 1..48)</td><td class="mono">bank = 00H, voice = 00H..2FH</td><td><strong>Writable RAM</strong> (factory copy of ROM 1). 3 &times; 16-slot Patch Groups.</td></tr>
+            <tr><td>Voice Bank 2 (RAM 2)</td><td class="mono">2-01 .. 2-48 (Store 49..96)</td><td class="mono">bank = 01H, voice = 00H..2FH</td><td><strong>Writable RAM</strong> (factory copy of ROM 1). 3 &times; 16-slot Patch Groups.</td></tr>
+            <tr><td>Voice Banks 3–7 (ROM 1–5)</td><td class="mono">3-01 .. 7-48 (240 voices)</td><td class="mono">bank = 02H..06H, voice = 00H..2FH</td><td><strong>Read-Only ROM.</strong> Fetchable via Bank Dump or Inst Edit Buffer.</td></tr>
+            <tr><td>Instrument #1–#8 Edit Buffers</td><td class="mono">#1 .. #8 (active voice)</td><td class="mono">inst i = 0..7 (08H+i / 28H+i)</td><td>True 64B working voice buffer per Instrument; auditions immediately.</td></tr>
+            <tr><td>Configurations (1–16 RAM, 17–20 ROM)</td><td class="mono">[1]..[16] user, [17]..[20] ROM</td><td class="mono">xx = 00H..13H</td><td>#17 <code>single</code> (8v Ch 1), #18 <code>mono 8</code>, #19 <code>dual</code>, #20 <code>split</code>.</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>Program Change Scope:</strong> Standard MIDI Program Change (<code>Cn 00..2F</code>) selects Voice <code>1..48</code> within the Instrument&#x27;s currently assigned Voice Bank. To change banks over MIDI, send Table 1 Parameter <code>$04</code> (Voice Bank <code>0..6</code>) followed by <code>$05</code> (Voice <code>0..47</code>).</p>
+      </section>
+
+      <!-- SECTION 2 -->
+      <section class="spec-section" id="sec-2">
+        <h2><span class="sec-num">2.</span> Connection Prerequisites, Handshake &amp; Timing</h2>
+        <ul>
+          <li><strong>Rear Memory Battery Switch = ON (Manual p. 4):</strong> The FB-01 ships with a rear-panel slide switch beside the power switch. It <strong>must</strong> be switched ON to retain custom RAM voices and configurations when powered off.</li>
+          <li><strong>Memory Protect = OFF (Manual pp. 23–24, 28):</strong> Press <code>SYSTEM SET UP</code> until <code>Protect ON</code>, then press <code>-1/NO</code> to switch <code>Protect OFF</code>. When ON, the FB-01 rejects all RAM bank writes with Handshake Cancel (<code>F0 43 6s 04 F7</code>).</li>
+          <li><strong>System Channel (Manual pp. 24–25):</strong> Press <code>SYSTEM SET UP</code> until <code>System ch#</code> and set <code>1..16</code> (factory default <code>1</code> = wire <code>00H</code>) to match the editor&#x27;s top-bar <strong>Channel</strong>.</li>
+          <li><strong>Power-On Sequence (Manual p. 4):</strong> Power on the controlling MIDI interface/keyboard <em>before</em> the FB-01. If the LCD shows <code>MIDI/error !!!</code>, press any front-panel key to clear it (audio still works normally).</li>
+          <li><strong>Combine Mode = ON (Manual p. 23):</strong> Recalls Voice Function data (Pitch Bend Range, Portamento Time, Poly/Mono, PMD Controller) stored in bytes <code>$3A–$3B</code> whenever a voice is selected.</li>
+        </ul>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Operation</th><th>Wire Size / Pacing</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>Live Voice Parameter Edit (Table 2)</td><td class="mono">9 bytes &middot; 20 ms throttle</td><td>Updates Instrument <code>#1–#8</code> working voice buffer in real time.</td></tr>
+            <tr><td>Single Voice Edit Buffer Send / Fetch</td><td class="mono">139 bytes (~45 ms)</td><td><code>08H+i</code> send / <code>28H+i</code> request; fast single RAM or ROM fetch.</td></tr>
+            <tr><td>Full 48-Voice Bank Dump / Fetch</td><td class="mono">6,363 bytes (~2.0 s)</td><td>Required by FB-01 firmware for permanent RAM Bank 1/2 storage; editor uses Read-Modify-Write when MIDI IN is connected so untouched slots are preserved.</td></tr>
+            <tr><td>Handshake Status Reply</td><td class="mono">5 bytes (F0 43 6s xx F7)</td><td><code>02H</code> = ACK (success), <code>03H</code> = NAK (checksum/framing error), <code>04H</code> = Cancel (Memory Protect ON or ROM target).</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <!-- SECTION 3 -->
+      <section class="spec-section" id="sec-3">
+        <h2><span class="sec-num">3.</span> Wire Protocol — SysEx, Nibblization &amp; Checksums</h2>
+        <p>Yamaha Mfr ID = <code>43H</code>, FB-01 Sub-status = <code>75H</code>, System Channel <code>s = 0..15</code> (<code>00H..0FH</code>), Instrument index <code>i = 0..7</code> (Instruments <code>#1..#8</code>). Because Voice Data bytes use bit 7, every 8-bit voice byte is split into two 4-bit MIDI-safe nibbles sent <strong>LOW nibble first, HIGH nibble second</strong>: <code>lo = b &amp; 0x0F</code>, <code>hi = (b &gt;&gt; 4) &amp; 0x0F</code>.</p>
+        <pre class="wire"><span class="cm">1) Dump Requests (Host -&gt; FB-01, 8 bytes; legacy Bank 0 = 5 bytes)</span>
+Voice Bank x (0..6):      <span class="hi">F0 43 75</span> &lt;0s&gt; <span class="hi">20 00</span> &lt;0x&gt; <span class="hi">F7</span>
+Voice Bank 0 (legacy):    <span class="hi">F0 43</span> &lt;2s&gt; <span class="hi">0C F7</span>
+Inst i Voice (Edit Buf):  <span class="hi">F0 43 75</span> &lt;0s&gt; &lt;28+i&gt; <span class="hi">00 00 F7</span>   <span class="cm">// i = 0..7 (%00101iii = 28H..2FH)</span>
+Current Config Buffer:    <span class="hi">F0 43 75</span> &lt;0s&gt; <span class="hi">20 01 00 F7</span>
+Config Memory xx (0..19): <span class="hi">F0 43 75</span> &lt;0s&gt; <span class="hi">20 02</span> &lt;xx&gt; <span class="hi">F7</span>
+
+<span class="cm">2) Single Instrument Voice Dump (Edit Buffer — 139 bytes, 1 nibblized packet)</span>
+<span class="hi">F0 43 75</span> &lt;0s&gt; &lt;08+i&gt; <span class="hi">00 00  01 00</span>  &lt;128 nibbles: lo0 hi0 .. lo63 hi63&gt;  &lt;cksum&gt; <span class="hi">F7</span>
+<span class="cm">   Byte count: 01 00 = (1 &lt;&lt; 7) | 0 = 128 wire bytes (64 raw bytes).</span>
+
+<span class="cm">3) Full 48-Voice Bank Bulk Dump (6,363 bytes = 49 packets; legacy Bank 0 = 6,360 bytes)</span>
+<span class="hi">F0 43 75</span> &lt;0s&gt; <span class="hi">00 00</span> &lt;0x&gt;
+  Pkt 0  (67B):  <span class="hi">00 40</span> &lt;64 nibbles: 32B bank header ($000..$01F)&gt; &lt;cksum&gt;
+  Pkt 1..48 (48 &times; 131B): <span class="hi">01 00</span> &lt;128 nibbles: 64B voice ($00..$3F)&gt; &lt;cksum&gt;
+<span class="hi">F7</span>
+<span class="cm">   Total = 7 + 67 + 48 * 131 + 1 = 6,363 bytes (legacy F0 43 0s 0C header = 6,360 bytes).</span>
+
+<span class="cm">4) Parameter Changes (System Channel + Instrument / System)</span>
+Table 1 (Inst Config, 8B):  <span class="hi">F0 43 75</span> &lt;0s&gt; &lt;18+i&gt; &lt;p 00..17&gt; &lt;val 00..7F&gt; <span class="hi">F7</span>
+   Select Bank (0..6):      p = 04H     Select Voice (0..47): p = 05H
+Table 2 (Voice Byte, 9B):   <span class="hi">F0 43 75</span> &lt;0s&gt; &lt;18+i&gt; &lt;40+off&gt; &lt;lo&gt; &lt;hi&gt; <span class="hi">F7</span>
+Table 3 (System Func, 8B):  <span class="hi">F0 43 75</span> &lt;0s&gt; <span class="hi">10</span> &lt;p 08..24&gt; &lt;val 00..7F&gt; <span class="hi">F7</span>
+   p=21H Memory Protect (0/1) · p=22H Config# (0..19, #17 Single = 10H) · p=24H Master Level
+
+<span class="cm">5) Handshake Codes (FB-01 -&gt; Host, 5 bytes)</span>
+<span class="hi">F0 43</span> &lt;60+s&gt; &lt;code&gt; <span class="hi">F7</span>   <span class="cm">// 02H = ACK · 03H = NAK · 04H = Cancel (Protect ON / ROM)</span></pre>
+        <h3>Packet Checksum Formula (Manual pp. 55–57)</h3>
+        <pre class="wire">sum = (wireByte[0] + wireByte[1] + ... + wireByte[wireLen - 1]) &amp; 0x7F
+checksum = (-sum) &amp; 0x7F   <span class="cm">// 7-bit 2's complement over packet's wire data bytes (excludes length header)</span></pre>
+      </section>
+
+      <!-- SECTION 4 -->
+      <section class="spec-section" id="sec-4">
+        <h2><span class="sec-num">4.</span> Raw Voice Memory Map (64 Bytes = $00..$3F)</h2>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Voice Offset</th><th>Table 2 Param#</th><th>Size</th><th>Contents (64 Raw 8-Bit Bytes)</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">$00 .. $06</td><td class="mono">40H .. 46H</td><td class="mono">7 B</td><td><strong>Voice Name</strong> — 7-byte space-padded ASCII (<code>20H..7EH</code>).</td></tr>
+            <tr><td class="mono">$07</td><td class="mono">47H</td><td class="mono">1 B</td><td><strong>User&#x27;s Code</strong> — arbitrary 8-bit user tag (<code>00H..FFH</code>).</td></tr>
+            <tr><td class="mono">$08 .. $0F</td><td class="mono">48H .. 4FH</td><td class="mono">8 B</td><td><strong>Global FM &amp; LFO:</strong> LFO Speed (<code>$08</code>), Load LFO + AMD (<code>$09</code>), LFO Sync + PMD (<code>$0A</code>), Op Enables (<code>$0B</code>), Feedback + Algorithm (<code>$0C</code>), PMS + AMS (<code>$0D</code>), LFO Wave (<code>$0E</code>), Transpose (<code>$0F</code>).</td></tr>
+            <tr><td class="mono">$10 .. $17</td><td class="mono">50H .. 57H</td><td class="mono">8 B</td><td><strong>Operator #0 Block = OP 4 (YM2164 M1 · Feedback)</strong> — TL, Vel/KLS, DT1/MUL, KRS/AR, Car/AM/VelAR/D1R, DT2/D2R, SL/RR.</td></tr>
+            <tr><td class="mono">$18 .. $1F</td><td class="mono">58H .. 5FH</td><td class="mono">8 B</td><td><strong>Operator #1 Block = OP 3 (YM2164 C1)</strong> — identical 8-byte layout.</td></tr>
+            <tr><td class="mono">$20 .. $27</td><td class="mono">60H .. 67H</td><td class="mono">8 B</td><td><strong>Operator #2 Block = OP 2 (YM2164 M2)</strong> — identical 8-byte layout.</td></tr>
+            <tr><td class="mono">$28 .. $2F</td><td class="mono">68H .. 6FH</td><td class="mono">8 B</td><td><strong>Operator #3 Block = OP 1 (YM2164 C2 · Always Carrier)</strong> — identical 8-byte layout.</td></tr>
+            <tr><td class="mono">$30 .. $39</td><td class="mono">70H .. 79H</td><td class="mono">10 B</td><td><em>Reserved</em> — preserved losslessly by editor.</td></tr>
+            <tr><td class="mono">$3A .. $3B</td><td class="mono">7AH .. 7BH</td><td class="mono">2 B</td><td><strong>Voice Function (Combine):</strong> Poly/Mono + Portamento Time (<code>$3A</code>), PMD Controller + Pitch Bend Range (<code>$3B</code>).</td></tr>
+            <tr><td class="mono">$3C .. $3F</td><td class="mono">7CH .. 7FH</td><td class="mono">4 B</td><td><em>Reserved</em> — preserved losslessly by editor.</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <!-- SECTION 5 -->
+      <section class="spec-section" id="sec-5">
+        <h2><span class="sec-num">5.</span> Complete Voice Parameter Table (84 Parameters = 100% Coverage)</h2>
+        <p>All 16 global / voice-function parameters plus 17 parameters per operator (4 &times; 17 = 68, including per-operator enable in <code>$0B</code>) = <strong>84 canonical live-editable parameters</strong> via 9-byte Table 2 SysEx (<code>47</code> unique wire units including 4 dual-byte KLS Curve parameters).</p>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Offset (Param#)</th><th>Bit Mask</th><th>Parameter</th><th>Range</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr class="group-row"><td colspan="5">Global FM, LFO &amp; Voice Function (16 Parameters)</td></tr>
+            <tr><td class="mono">$0C (4CH)</td><td class="mono">bits 2..0</td><td>FM Algorithm</td><td class="mono">0..7</td><td>Displayed Alg 1..8 (YM2164 CON 0..7)</td></tr>
+            <tr><td class="mono">$0C (4CH)</td><td class="mono">bits 5..3</td><td>OP 4 Feedback Level</td><td class="mono">0..7</td><td>Self-modulation on OP 4 (M1)</td></tr>
+            <tr><td class="mono">$0F (4FH)</td><td class="mono">bits 7..0</td><td>Voice Transpose</td><td class="mono">-64..+63</td><td>8-bit 2&#x27;s complement, 100-cent (semitone) resolution</td></tr>
+            <tr><td class="mono">$08 (48H)</td><td class="mono">bits 7..0</td><td>LFO Speed</td><td class="mono">0..255</td><td>Global YM2164 LFO frequency (<code>LFRQ</code>)</td></tr>
+            <tr><td class="mono">$0E (4EH)</td><td class="mono">bits 6..5</td><td>LFO Waveform</td><td class="mono">0..3</td><td>0=Saw, 1=Square, 2=Triangle, 3=Noise (S&amp;H)</td></tr>
+            <tr><td class="mono">$09 (49H)</td><td class="mono">bit 7</td><td>Enable Load LFO Data</td><td class="mono">0..1</td><td>1 = load voice LFO Speed/Wave into global LFO on select</td></tr>
+            <tr><td class="mono">$09 (49H)</td><td class="mono">bits 6..0</td><td>AM Depth (AMD)</td><td class="mono">0..127</td><td>LFO Amplitude Modulation depth</td></tr>
+            <tr><td class="mono">$0A (4AH)</td><td class="mono">bit 7</td><td>LFO Key Sync</td><td class="mono">0..1</td><td>1 = reset LFO phase at Note On</td></tr>
+            <tr><td class="mono">$0A (4AH)</td><td class="mono">bits 6..0</td><td>PM Depth (PMD)</td><td class="mono">0..127</td><td>LFO Pitch Modulation depth</td></tr>
+            <tr><td class="mono">$0D (4DH)</td><td class="mono">bits 6..4</td><td>PM Sensitivity (PMS)</td><td class="mono">0..7</td><td>Off, &plusmn;3.4, &plusmn;6.7, &plusmn;10, &plusmn;14, &plusmn;20, &plusmn;40, &plusmn;80 cents</td></tr>
+            <tr><td class="mono">$0D (4DH)</td><td class="mono">bits 1..0</td><td>AM Sensitivity (AMS)</td><td class="mono">0..3</td><td>0=Off, 1=1.4 dB, 2=5.9 dB, 3=11.8 dB</td></tr>
+            <tr><td class="mono">$3A (7AH)</td><td class="mono">bit 7</td><td>Play Mode (Poly/Mono)</td><td class="mono">0..1</td><td>0=Poly, 1=Mono (legato + fingered portamento)</td></tr>
+            <tr><td class="mono">$3A (7AH)</td><td class="mono">bits 6..0</td><td>Portamento Time</td><td class="mono">0..127</td><td>0=Off, 127 &approx; 6.5 s/octave</td></tr>
+            <tr><td class="mono">$3B (7BH)</td><td class="mono">bits 6..4</td><td>PMD Input Controller</td><td class="mono">0..4</td><td>0=Off, 1=Aftertouch, 2=Mod Wheel, 3=Breath, 4=Foot</td></tr>
+            <tr><td class="mono">$3B (7BH)</td><td class="mono">bits 3..0</td><td>Pitch Bend Range</td><td class="mono">0..12</td><td>0=Off, 1..12 semitones</td></tr>
+            <tr><td class="mono">$07 (47H)</td><td class="mono">bits 7..0</td><td>User&#x27;s Code</td><td class="mono">0..255</td><td>Arbitrary 8-bit user metadata tag (Deep Dive)</td></tr>
+
+            <tr class="group-row"><td colspan="5">Per-Operator Block (4 &times; 17 = 68 Params; Bases: OP4=$10, OP3=$18, OP2=$20, OP1=$28)</td></tr>
+            <tr><td class="mono">$0B (4BH)</td><td class="mono">bits 3..6</td><td>Operator Enable (OP4..OP1)</td><td class="mono">0..1</td><td><code>%0wxyz000</code>: bit 3=OP4 (M1), bit 4=OP3 (C1), bit 5=OP2 (M2), bit 6=OP1 (C2)</td></tr>
+            <tr><td class="mono">+00H</td><td class="mono">bits 6..0</td><td>Total Level (TL)</td><td class="mono">0..127</td><td><strong>Attenuation:</strong> 0 = 0 dB (loudest), 127 = &minus;95.25 dB (silent). UI slider inverted.</td></tr>
+            <tr><td class="mono">+01H / +03H</td><td class="mono">bit 7 / bit 7</td><td>KLS Curve Type</td><td class="mono">0..3</td><td><strong>Split across 2 bytes!</strong> <code>+01H</code> bit 7 = bit 0, <code>+03H</code> bit 7 = bit 1 (&minus;Lin, +Lin, &minus;Exp, +Exp).</td></tr>
+            <tr><td class="mono">+01H</td><td class="mono">bits 6..4</td><td>Velocity Sens (TL)</td><td class="mono">0..7</td><td>Key velocity depth for operator output level</td></tr>
+            <tr><td class="mono">+02H</td><td class="mono">bits 7..4</td><td>KLS Depth</td><td class="mono">0..15</td><td>Keyboard Level Scaling depth</td></tr>
+            <tr><td class="mono">+02H</td><td class="mono">bits 3..0</td><td>Adjust for TL</td><td class="mono">0..15</td><td>Fine attenuation offset added to TL (clipped at 7FH)</td></tr>
+            <tr><td class="mono">+03H</td><td class="mono">bits 6..4</td><td>Fine Detune (DT1)</td><td class="mono">0..7 (&minus;3..+3)</td><td>YM2164 sign-and-magnitude: 0=0, 1..3=+1..+3, 4=&minus;0, 5..7=&minus;1..&minus;3</td></tr>
+            <tr><td class="mono">+03H</td><td class="mono">bits 3..0</td><td>Frequency Multiple (MUL)</td><td class="mono">0..15</td><td>0 = &times;0.5, 1..15 = &times;1..&times;15</td></tr>
+            <tr><td class="mono">+04H</td><td class="mono">bits 7..6</td><td>Key Rate Scale (KRS)</td><td class="mono">0..3</td><td>Envelope speed scaling across pitch</td></tr>
+            <tr><td class="mono">+04H</td><td class="mono">bits 4..0</td><td>Attack Rate (AR)</td><td class="mono">0..31</td><td>31 = instant attack, 0 = infinite/silent</td></tr>
+            <tr><td class="mono">+05H</td><td class="mono">bit 7</td><td>Carrier / AM Enable</td><td class="mono">0..1</td><td>0 = Modulator / AM off; 1 = Carrier / AM enabled (scales with AMD &amp; Out Level)</td></tr>
+            <tr><td class="mono">+05H</td><td class="mono">bits 6..5</td><td>Velocity Sens (AR)</td><td class="mono">0..3</td><td>Key velocity boost for Attack Rate</td></tr>
+            <tr><td class="mono">+05H</td><td class="mono">bits 4..0</td><td>Decay 1 Rate (D1R)</td><td class="mono">0..31</td><td>Primary decay rate from peak to SL (0 = hold)</td></tr>
+            <tr><td class="mono">+06H</td><td class="mono">bits 7..6</td><td>Coarse Detune (DT2)</td><td class="mono">0..3</td><td>0=0&cent; (&times;1.00), 1=+600&cent; (&times;1.41), 2=+781&cent; (&times;1.57), 3=+950&cent; (&times;1.73)</td></tr>
+            <tr><td class="mono">+06H</td><td class="mono">bits 4..0</td><td>Decay 2 Rate (D2R)</td><td class="mono">0..31</td><td>Secondary decay rate during hold (0 = flat sustain)</td></tr>
+            <tr><td class="mono">+07H</td><td class="mono">bits 7..4</td><td>Sustain Level (SL)</td><td class="mono">0..15</td><td><strong>Attenuation (D1L):</strong> 0 = 0 dB (max), 1..14 = &minus;3..&minus;42 dB, 15 = &minus;93 dB. UI slider inverted.</td></tr>
+            <tr><td class="mono">+07H</td><td class="mono">bits 3..0</td><td>Release Rate (RR)</td><td class="mono">0..15</td><td>15 = instant release, 0 = slowest/hold</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3 id="sec-cc">Sequencing &amp; Expression CCs (Per-Instrument Channel)</h3>
+        <p>Direct FM operator and voice edits require Yamaha Table 2 SysEx (<code>43H 75H</code>), not CCs. For real-time expression per multitimbral Instrument channel (<code>#1–#8</code>), the FB-01 receives the following standard MIDI Control Changes (RX only; FB-01 does not transmit CCs):</p>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>MIDI Message / CC</th><th>Function</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">CC 01</td><td>Modulation Wheel</td><td>Controls LFO Pitch/Amp Modulation depth (when assigned in Voice Function / PMD Controller)</td></tr>
+            <tr><td class="mono">CC 02</td><td>Breath Controller</td><td>Can drive PMD, AMD, or EG Bias depending on Voice Function setup</td></tr>
+            <tr><td class="mono">CC 04</td><td>Foot Controller</td><td>Assignable expression controller (per Voice Function)</td></tr>
+            <tr><td class="mono">CC 05 / 65</td><td>Portamento Time / Switch</td><td>Per-instrument glide time and on/off switch</td></tr>
+            <tr><td class="mono">CC 06</td><td>Data Entry</td><td>Used with parameter / RPN adjustments</td></tr>
+            <tr><td class="mono">CC 07</td><td>Channel Volume</td><td>0..127 — output level for the Instrument on that MIDI channel</td></tr>
+            <tr><td class="mono">CC 10</td><td>Pan (Stereo Routing)</td><td>Allocates the Instrument to Left, Left+Right, or Right output</td></tr>
+            <tr><td class="mono">CC 64</td><td>Sustain / Hold 1</td><td>Damper pedal (0..63 Off, 64..127 On)</td></tr>
+            <tr><td class="mono">Pitch Bend / Aftertouch</td><td>Pitch Bend / Channel Pressure</td><td>Pitch Bend range set in Voice Function; Aftertouch assignable to PMD/AMD</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <!-- SECTION 6 -->
+      <section class="spec-section" id="sec-6">
+        <h2><span class="sec-num">6.</span> Lookup Tables — 8 Algorithms &amp; 240 Factory ROM Voices</h2>
+        <h3>8 FM Algorithms (Byte $0C bits 2..0)</h3>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th class="num">Val</th><th>Alg #</th><th>Routing Topology (OP 4 = Feedback M1, OP 1 = Always Carrier C2)</th><th>Carriers</th></tr></thead>
+          <tbody>
+            <tr><td class="num">0</td><td class="mono">Alg 1</td><td class="mono">OP4(FB) &rarr; OP3 &rarr; OP2 &rarr; OP1 &rarr; OUT</td><td class="mono">OP 1</td></tr>
+            <tr><td class="num">1</td><td class="mono">Alg 2</td><td class="mono">(OP4(FB) + OP3) &rarr; OP2 &rarr; OP1 &rarr; OUT</td><td class="mono">OP 1</td></tr>
+            <tr><td class="num">2</td><td class="mono">Alg 3</td><td class="mono">(OP4(FB) + (OP3 &rarr; OP2)) &rarr; OP1 &rarr; OUT</td><td class="mono">OP 1</td></tr>
+            <tr><td class="num">3</td><td class="mono">Alg 4</td><td class="mono">((OP4(FB) &rarr; OP3) + OP2) &rarr; OP1 &rarr; OUT</td><td class="mono">OP 1</td></tr>
+            <tr><td class="num">4</td><td class="mono">Alg 5</td><td class="mono">(OP4(FB) &rarr; OP3 &rarr; OUT) + (OP2 &rarr; OP1 &rarr; OUT)</td><td class="mono">OP 1, OP 3</td></tr>
+            <tr><td class="num">5</td><td class="mono">Alg 6</td><td class="mono">OP4(FB) &rarr; (OP3 + OP2 + OP1) &rarr; OUT</td><td class="mono">OP 1, OP 2, OP 3</td></tr>
+            <tr><td class="num">6</td><td class="mono">Alg 7</td><td class="mono">(OP4(FB) &rarr; OP3 &rarr; OUT) + OP2 &rarr; OUT + OP1 &rarr; OUT</td><td class="mono">OP 1, OP 2, OP 3</td></tr>
+            <tr><td class="num">7</td><td class="mono">Alg 8</td><td class="mono">OP4(FB) + OP3 + OP2 + OP1 &rarr; OUT</td><td class="mono">OP 1, OP 2, OP 3, OP 4</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Standard MIDI CCs Recognized (Manual pp. 46, 58)</h3>
+        <div class="enum-grid">
+          <div class="enum-item"><span class="enum-idx">CC 1:</span><span>Mod Wheel (PMD=WHEEL)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 2:</span><span>Breath (PMD=BREATH)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 4:</span><span>Foot Ctrl (PMD=FOOT)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 5:</span><span>Portamento Time</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 7:</span><span>Instrument Volume</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 10:</span><span>Pan (0=L, 64=LR, 127=R)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 64:</span><span>Sustain Pedal (0/127)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 65:</span><span>Portamento Pedal</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 66:</span><span>Sostenuto Pedal</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 123:</span><span>All Notes Off (val 0)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 126:</span><span>Mono Mode On (val 1)</span></div>
+          <div class="enum-item"><span class="enum-idx">CC 127:</span><span>Poly Mode On (val 0)</span></div>
+        </div>
+
+        <h3>240 Factory ROM Voices (Banks 3–7, Manual p. 7)</h3>
+        <div class="table-wrap"><table class="spec-table">
+          <thead><tr><th>Bank</th><th>Category</th><th>Voices 01–48</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">Bank 3 (ROM 1)</td><td>SFG Compat &amp; Omnibus</td><td>01 Brass, 02 Horn, 03 Trumpet, 04 LoStrig, 05 Strings, 06 Piano, 07 NewEP, 08 EGrand, 09 Jazz Gt, 10 EBass, 11 WodBass, 12 EOrgan1, 13 EOrgan2, 14 POrgan1, 15 POrgan2, 16 Flute, 17 Picolo, 18 Oboe, 19 Clarine, 20 Glocken, 21 Vibes, 22 Xylophn, 23 Koto, 24 Zither, 25 Clav, 26 Harpsic, 27 Bells, 28 Harp, 29 SmadSyn, 30 Harmoni, 31 SteelDr, 32 Timpani, 33 LoStrg2, 34 Horn Lo, 35 Whistle, 36 zingPip, 37 Metal, 38 Heavy, 39 FunkSyn, 40 Voices, 41 Marimba, 42 EBass2, 43 SnareDr, 44 RD Cymb, 45 Tom Tom, 46 Mars to, 47 Storm, 48 Windbel</td></tr>
+            <tr><td class="mono">Bank 4 (ROM 2)</td><td>Piano, EP &amp; Keyboards</td><td>01 UpPiano, 02 Spiano, 03 Piano2, 04 Piano3, 05 Piano4, 06 Piano5, 07 PhGrand, 08 Grand, 09 DpGrand, 10 LPiano1, 11 LPiano2, 12 EGrand2, 13 Honkey1, 14 Honkey2, 15 Pfbell, 16 PfVibe, 17 NewEP2, 18 NewEP3, 19 NewEP4, 20 NewEP5, 21 EPiano1, 22 EPiano2, 23 EPiano3, 24 EPiano4, 25 EPiano5, 26 HighTin, 27 HardTin, 28 PercPf, 29 WoodPf, 30 EPStrng, 31 EPBrass, 32 Clav2, 33 Clav3, 34 Clav4, 35 FuzzClv, 36 MuteClv, 37 MuteCl2, 38 SynClv1, 39 SynClv2, 40 SynClv3, 41 SynClv4, 42 Harpsi2, 43 Harpsi3, 44 Harpsi4, 45 Harpsi5, 46 Circust, 47 Celeste, 48 Squeeze</td></tr>
+            <tr><td class="mono">Bank 5 (ROM 3)</td><td>Brass, Strings &amp; Winds</td><td>01 Horn2, 02 Horn3, 03 Horns, 04 Flugelh, 05 Trombon, 06 Trumpt2, 07 Brass2, 08 Brass3, 09 HardBr1, 10 HardBr2, 11 HardBr3, 12 HardBr4, 13 HuffBrs, 14 PercBr1, 15 PercBr2, 16 String1, 17 String2, 18 String3, 19 String4, 20 SoloVio, 21 RichSt1, 22 RichSt2, 23 RichSt3, 24 RichSt4, 25 Cello1, 26 Cello2, 27 LoStrg3, 28 LoStrg4, 29 LoStrg5, 30 Orchest, 31 5th Str, 32 Pizzic1, 33 Pizzic2, 34 Flute2, 35 Flute3, 36 Flute4, 37 Pan Flt, 38 SlowFlt, 39 5th Flt, 40 Oboe2, 41 Bassoon, 42 Reed, 43 Harmon2, 44 Harmon3, 45 Harmon4, 46 MonoSax, 47 Sax 1, 48 Sax 2</td></tr>
+            <tr><td class="mono">Bank 6 (ROM 4)</td><td>Synth, Bass &amp; Perc</td><td>01 FnkSyn2, 02 FnkSyn3, 03 SynOrgn, 04 SynFeed, 05 SynHarm, 06 SynClar, 07 SynLead, 08 HuffTak, 09 SoHeavy, 10 Hollow, 11 Schmooh, 12 MonoSyn, 13 Cheeky, 14 SynBell, 15 SynPluk, 16 EBass3, 17 RubBass, 18 SolBass, 19 PlukBas, 20 UprtBas, 21 Fretles, 22 FlapBs, 23 MonoBas, 24 SynBas1, 25 SynBas2, 26 SynBas3, 27 SynBas4, 28 SynBas5, 29 SynBas6, 30 SynBas7, 31 Marimb2, 32 Marimb3, 33 Xyloph2, 34 Vibe2, 35 Vibe3, 36 Glockn2, 37 TubeBe1, 38 TubeBe2, 39 Bells 2, 40 TempleG, 41 SteelDr, 42 ElectDr, 43 HandDr, 44 SynTimp, 45 clock, 46 Heifer, 47 SnareD2, 48 SnareD3</td></tr>
+            <tr><td class="mono">Bank 7 (ROM 5)</td><td>Organ, Plucked &amp; SFX</td><td>01 JOrgan1, 02 JOrgan2, 03 COrgan1, 04 COrgan2, 05 EOrgan3, 06 EOrgan4, 07 EOrgan5, 08 EOrgan6, 09 EOrgan7, 10 EOrgan8, 11 SmlPipe, 12 MidPipe, 13 BigPipe, 14 SftPipe, 15 Organ, 16 Guitar, 17 Folk Gt, 18 PluckGt, 19 BriteGt, 20 Fuzz Gt, 21 Zither2, 22 Lute, 23 Banjo, 24 SftHarp, 25 Harp2, 26 Harp3, 27 SftKoto, 28 HitKoto, 29 Sitar1, 30 Sitar2, 31 HuffSyn, 32 Fantasy, 33 Synvoic, 34 M.Voice, 35 VSAR, 36 Racing, 37 Water, 38 WildWar, 39 Ghostie, 40 Wave, 41 Space 1, 42 SpChime, 43 SpTalk, 44 Winds, 45 Smash, 46 Alarm, 47 Helicop, 48 SineWav</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <!-- SECTION 7 -->
+      <section class="spec-section" id="sec-7">
+        <h2><span class="sec-num">7.</span> Hardware Quirks, Manual Errata &amp; Pitfalls</h2>
+        <div class="callout quirk">
+          <div class="callout-title"><span class="callout-tag">Firmware Architecture</span> Permanent RAM Storage Requires a Full 48-Voice Bank Dump (6,363B)</div>
+          <p>Unlike single-slot SysEx dumps on later Yamaha synths, the original FB-01 firmware writes permanent user voices to RAM Bank 1 (<code>00</code>) or Bank 2 (<code>01</code>) only via a complete 49-packet Voice Bank Bulk Dump (6,363 bytes). Single-voice SysEx (139 bytes, <code>08H+i</code>) targets an Instrument&#x27;s temporary working Edit Buffer. To make single-slot and 16-slot Stores safe, this editor performs an automatic <strong>Read-Modify-Write</strong> fetch of the target 48-voice RAM bank whenever MIDI IN is connected so the other untouched slots and bank header are preserved losslessly.</p>
+        </div>
+        <div class="callout quirk">
+          <div class="callout-title"><span class="callout-tag">YM2164 Bit Mapping</span> Operator Order ($10..$2F = OP 4 &rarr; OP 1) &amp; Byte $0B = Key-On Mask</div>
+          <p>Manual p. 53 labels the four operator blocks <code>operator#0</code> (<code>$10–$17</code>) through <code>operator#3</code> (<code>$28–$2F</code>) and aligns byte <code>$0B</code> (<code>%0wxyz000</code>) directly with YM2164 Register <code>$08</code> (Key On: bit 3 = M1, bit 4 = C1, bit 5 = M2, bit 6 = C2). In standard 4-op FM numbering, <code>$10–$17</code> is <strong>OP 4 (M1, Feedback)</strong>, <code>$18–$1F</code> is <strong>OP 3 (C1)</strong>, <code>$20–$27</code> is <strong>OP 2 (M2)</strong>, and <code>$28–$2F</code> is <strong>OP 1 (C2, Always Carrier)</strong>.</p>
+        </div>
+        <div class="callout errata">
+          <div class="callout-title"><span class="callout-tag">Manual Detail</span> Operator Byte +05H Bit 7 (Carrier / AM Enable) &amp; Split KLS Type</div>
+          <p>Manual p. 53 describes op byte <code>+05H</code> bit 7 as <code>0=modulator, disable/AM; 1=carrier, enable/AM</code> — this bit both enables YM2164 LFO Amplitude Modulation (<code>AMS-EN</code>) and tells FB-01 firmware whether Instrument Output Level / CC 7 scales that operator. Meanwhile, the 2-bit <strong>KLS Type</strong> is split across <code>+01H</code> bit 7 (LSB) and <code>+03H</code> bit 7 (MSB), requiring two Table 2 messages when edited live.</p>
+        </div>
+        <div class="callout tip">
+          <div class="callout-title"><span class="callout-tag">Hardware Behavior</span> Shared Global LFO, Rear Battery Switch &amp; Inverted Attenuation Scales</div>
+          <p>All 8 Instruments share <strong>one</strong> YM2164 hardware LFO whose Speed and Waveform are set by the last voice loaded with <code>Load LFO = ON</code> (Manual p. 21). Both <strong>TL</strong> (<code>0..127</code>) and <strong>SL</strong> (<code>0..15</code>) are attenuation scales on hardware (<code>0</code> = loudest); the editor inverts their UI sliders so dragging right increases volume/sustain while preserving authentic wire values.</p>
+        </div>
+      </section>
+
+      <!-- SECTION 8 -->
+      <section class="spec-section" id="sec-8">
+        <h2><span class="sec-num">8.</span> Known-Good Test Vectors &amp; Neutral Init Defaults</h2>
+        <h3>Example Wire Frames (System Channel 1 = <code>00H</code>, Instrument #1 = <code>0</code>)</h3>
+        <pre class="wire"><span class="cm">Request Voice Bank 1 (RAM 1, bank 00H) / Bank 3 (ROM 1, bank 02H):</span>
+F0 43 75 00 20 00 00 F7
+F0 43 75 00 20 00 02 F7
+
+<span class="cm">Request Instrument #1 Working Voice Edit Buffer (28H):</span>
+F0 43 75 00 28 00 00 F7
+
+<span class="cm">Select Bank 3 (ROM 1 = 02H), Voice 1 (00H "Brass") on Instrument #1:</span>
+F0 43 75 00 18 04 02 F7
+F0 43 75 00 18 05 00 F7
+
+<span class="cm">Recall ROM Configuration #17 ("single", 8 voices on Ch 1, index 16 = 10H):</span>
+F0 43 75 00 10 22 10 F7
+
+<span class="cm">Live Edit Inst #1 Algorithm=5 (4) + Feedback=6 -&gt; Voice $0C = 34H (Param 4CH, lo=04 hi=03):</span>
+F0 43 75 00 18 4C 04 03 F7
+
+<span class="cm">Live Edit Inst #1 OP 4 Total Level ($10) = 22 (16H) (Param 50H, lo=06 hi=01):</span>
+F0 43 75 00 18 50 06 01 F7
+
+<span class="cm">Handshake Replies (ACK / NAK / Cancel):</span>
+F0 43 60 02 F7    <span class="cm">// ACK (success)</span>
+F0 43 60 03 F7    <span class="cm">// NAK (checksum / framing error)</span>
+F0 43 60 04 F7    <span class="cm">// Cancel (Memory Protect ON or ROM target)</span>
+
+<span class="cm">InitSaw Single Instrument #1 Voice Dump (139 bytes, first 32 &amp; last 16 bytes):</span>
+F0 43 75 00 08 00 00 01 00 09 04 0E 06 09 06 04
+07 03 05 01 06 07 07 00 00 00 06 00 08 00 00 08
+...
+00 00 00 00 02 02 00 00 00 00 00 00 00 00 4B F7</pre>
+        <h3>Key Neutral Init Defaults (<code>InitSaw</code>)</h3>
+        <p><code>alg = 4</code> (Alg 5: <code>(4&rarr;3)+(2&rarr;1)</code>), <code>fb = 6</code>, <code>transpose = 0</code>, <code>op4..op1 Enable = 1</code> (<code>$0B = 78H</code>), <code>lfoSpeed = 96</code>, <code>lfoWave = 2</code> (Tri), <code>lfoLoad = 1</code>, <code>pms = 2</code>, <code>bendRange = 2</code>, <code>pmdCtrl = 2</code> (Mod Wheel), OP 4 <code>TL = 22</code> / <code>MUL = 1</code> / <code>AR = 31</code> / <code>SL = 0</code> / <code>RR = 7</code>, OP 3 <code>TL = 8</code> / <code>Carrier/AM = 1</code>, OP 2 &amp; OP 1 silent (<code>TL = 127</code>) ready for layering, all reserved bytes <code>$30..$39</code> &amp; <code>$3C..$3F</code> = <code>00H</code>.</p>
+      </section>
+
+      <footer class="spec-footer">
+        <span>WebMidiEditors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
+        <span>Print-friendly (Cmd/Ctrl+P) &middot; Zero JS &middot; Static HTML</span>
+      </footer>
+    </div>
+  </article>
+</body>
+</html>

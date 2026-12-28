@@ -22,6 +22,7 @@ const files = [
   'common/group-file-io.js',
   'common/group-sidebar.js',
   'common/memory-map.js',
+  'common/hardware-selftest.js',
   'common/editor-chrome.js',
   'common/editor-engine.js',
   'Max/max-midi.js',
@@ -61,9 +62,13 @@ assert(z5Dec && (z5Dec.patch.bytes[14] & 0x80) === 0x80, 'MAX codec must preserv
 assert((z5Dec.patch.bytes[15] & 0xc0) === 0xc0, 'MAX codec must preserve Byte 15 reserved bits losslessly');
 assert(maxMidi.getParamValue(z5Dec.patch, 12) === 0 && maxMidi.getParamValue(z5Dec.patch, 19) === 1, 'MAX bit edits lost across SysEx');
 
-// Verify hardware-confirmed Z1 (Byte 14 bit 3 = Pulse #14) and Z2 (Byte 14 bit 4 = Tri #13) mapping
+// Verify hardware-confirmed Z1 (Byte 14 bit 3 = Pulse #14), Z2 (Byte 14 bit 4 = Tri #13),
+// and Z6 (Byte 15 bit 0 = LFO Shape #19: 0=Tri, 1=Square — same polarity as CC #19).
 const pulsePatch = maxMidi.createInitPatch('pulse');
 assert((pulsePatch.bytes[14] & 0x1c) === 0x08, `Expected Pulse = Z1 (0x08), got 0x${(pulsePatch.bytes[14] & 0x1c).toString(16)}`);
+assert((pulsePatch.bytes[15] & 0x01) === 0x00, `Expected Init LFO Tri -> Z6=0, got 0x${(pulsePatch.bytes[15] & 0x01).toString(16)}`);
+maxMidi.setParamValue(pulsePatch, 19, 1);
+assert((pulsePatch.bytes[15] & 0x01) === 0x01, `Expected LFO Square -> Z6=1, got 0x${(pulsePatch.bytes[15] & 0x01).toString(16)}`);
 maxMidi.setParamValue(pulsePatch, 14, 0);
 maxMidi.setParamValue(pulsePatch, 13, 1);
 assert((pulsePatch.bytes[14] & 0x1c) === 0x10, `Expected Tri = Z2 (0x10), got 0x${(pulsePatch.bytes[14] & 0x1c).toString(16)}`);

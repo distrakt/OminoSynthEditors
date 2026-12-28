@@ -268,6 +268,72 @@ function renderSetupGuideDialogHtml(meta, chrome) {
   </dialog>`;
 }
 
+function renderSelfTestDialogHtml(meta) {
+  const synthName = meta.synthName;
+  return `<!-- LIVE HARDWARE SELF-TEST DIALOG -->
+  <dialog id="selftest-dialog" class="modal-dialog modal-selftest">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <div>
+          <h2 id="selftest-title">${esc(synthName)} — Hardware Self-Test</h2>
+          <p id="selftest-subtitle" class="modal-subtitle">Verify live parameter edits, patch dumps, and slot storage against real hardware.</p>
+        </div>
+      </div>
+      <div class="stash-body selftest-body">
+        <div id="selftest-options-panel" class="selftest-options">
+          <div class="selftest-warning">
+            <p id="selftest-slots-note" class="selftest-warning-lead"></p>
+            <p>Turn your synth volume down first. Sounds will play, unsaved edit-buffer changes on the synth will be lost, and the selected user slots will be overwritten. We will try to restore those slots when finished, <strong>but make your own backup first</strong>. Keep this browser tab focused while running.</p>
+          </div>
+          <div class="selftest-checks">
+            <label class="dialog-check-row">
+              <input type="checkbox" id="chk-selftest-roundtrip" checked />
+              <span>Param round-trip (scratch patch and user slots)</span>
+            </label>
+            <label class="dialog-check-row">
+              <input type="checkbox" id="chk-selftest-whole" checked />
+              <span>Whole-patch SysEx vs individual params</span>
+            </label>
+            <label class="dialog-check-row">
+              <input type="checkbox" id="chk-selftest-audible" checked />
+              <span>Audible test sequence (rising progress notes + 25-note filter sweep)</span>
+            </label>
+            <label class="dialog-check-row selftest-check-subtle">
+              <input type="checkbox" id="chk-selftest-allow-unreadable" />
+              <span>Allow overwriting test slots that cannot be read (e.g. unwritten slots)</span>
+            </label>
+          </div>
+          <p id="selftest-scope" class="selftest-scope"></p>
+          <p id="selftest-blocked" class="selftest-blocked hidden"></p>
+        </div>
+
+        <div id="selftest-progress-wrap" class="selftest-progress-wrap hidden">
+          <div class="selftest-status-row">
+            <span id="selftest-led" class="selftest-led" aria-hidden="true"></span>
+            <span id="selftest-status-text" class="selftest-status-text">Preparing…</span>
+            <span id="selftest-progress-pct" class="selftest-progress-pct">0%</span>
+          </div>
+          <div class="selftest-progress-track">
+            <div id="selftest-progress-bar" class="selftest-progress-bar"></div>
+          </div>
+        </div>
+
+        <pre id="selftest-report" class="selftest-report hidden" aria-live="polite"></pre>
+      </div>
+      <div class="modal-footer-split">
+        <div class="selftest-footer-left">
+          <button type="button" id="btn-selftest-copy" class="btn btn-subtle hidden">Copy Report</button>
+        </div>
+        <div class="selftest-footer-right">
+          <button type="button" id="btn-selftest-close" class="btn btn-subtle">Cancel</button>
+          <button type="button" id="btn-selftest-abort" class="btn btn-danger hidden">Abort</button>
+          <button type="button" id="btn-selftest-run" class="btn btn-primary">Run Self-Test</button>
+        </div>
+      </div>
+    </div>
+  </dialog>`;
+}
+
 function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
   const synthName = meta.synthName;
   const filePrefix = meta.filePrefix || 'synth';
@@ -303,6 +369,9 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
             <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
             ${setupMenuItemHtml}
             <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+            <div class="badge-menu-divider" role="separator"></div>
+            <button type="button" id="btn-open-selftest" class="badge-menu-item" role="menuitem">Run Hardware Self-Test…</button>
+            <div id="badge-menu-version" class="badge-menu-meta hidden" aria-label="Loaded script timestamp"></div>
           </div>
         </details>
         <div class="brand-text">
@@ -785,7 +854,8 @@ export function renderEditorChromeHtml(driver) {
     ${renderWorkspacePaneHtml(driver, '')}
   </div>
   ${renderPaneDialogsHtml(driver, '')}
-  ${renderSetupGuideDialogHtml(driver.meta, driver.chrome)}`;
+  ${renderSetupGuideDialogHtml(driver.meta, driver.chrome)}
+  ${renderSelfTestDialogHtml(driver.meta)}`;
 }
 
 export function renderMultiModeChromeHtml({ shared, modes, activeModeIndex = 0 }) {
@@ -806,7 +876,8 @@ export function renderMultiModeChromeHtml({ shared, modes, activeModeIndex = 0 }
     </div>
   </div>
   ${dialogsHtml}
-  ${renderSetupGuideDialogHtml(shared.meta, shared.chrome)}`;
+  ${renderSetupGuideDialogHtml(shared.meta, shared.chrome)}
+  ${renderSelfTestDialogHtml(shared.meta)}`;
 }
 
 function bindBadgeMenu() {

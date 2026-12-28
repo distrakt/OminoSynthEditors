@@ -21,6 +21,7 @@ import { createArchiveBrowser } from './archive-browser.js';
 import { createGroupFileIO } from './group-file-io.js';
 import { createGroupSidebar, suggestGroupFilename } from './group-sidebar.js';
 import { mountEditorChrome, mountMultiModeChrome } from './editor-chrome.js';
+import { createSelfTestRunner } from './hardware-selftest.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,6 +33,75 @@ function optById(id) {
   } catch {
     return null;
   }
+}
+
+let loadedBuildStamp = '';
+let buildProbeStarted = false;
+
+function formatLocalStamp(ms) {
+  const d = new Date(ms);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+}
+
+function probeLoadedBuildStamp() {
+  if (buildProbeStarted) return;
+  buildProbeStarted = true;
+  if (typeof fetch !== 'function' || typeof location === 'undefined') return;
+  if (!/^https?:$/i.test(location.protocol || '')) return;
+
+  const urls = [];
+  try {
+    urls.push(new URL('./editor-engine.js', import.meta.url).href);
+    urls.push(new URL('./editor-chrome.js', import.meta.url).href);
+    urls.push(new URL('./hardware-selftest.js', import.meta.url).href);
+  } catch {
+    // Ignore URL resolution failure
+  }
+  try {
+    urls.push(new URL('./app.js', location.href).href);
+  } catch {
+    // Ignore
+  }
+  if (!urls.length) return;
+
+  let anyCached = false;
+  try {
+    const entries = performance?.getEntriesByType?.('resource') || [];
+    for (const e of entries) {
+      if (e.name && /\.js(?:$|\?)/i.test(e.name) && e.decodedBodySize > 0 && e.transferSize === 0) {
+        anyCached = true;
+        break;
+      }
+    }
+  } catch {
+    // Resource Timing unavailable
+  }
+
+  Promise.all(
+    urls.map((u) =>
+      fetch(u, { method: 'HEAD', cache: 'no-store' })
+        .then((res) => {
+          const lm = res?.headers?.get?.('last-modified');
+          const t = lm ? Date.parse(lm) : NaN;
+          return Number.isFinite(t) ? t : 0;
+        })
+        .catch(() => 0)
+    )
+  ).then((times) => {
+    let newest = Math.max(0, ...times);
+    if (!newest && typeof document?.lastModified === 'string') {
+      const dm = Date.parse(document.lastModified);
+      if (Number.isFinite(dm)) newest = dm;
+    }
+    if (!newest) return;
+    loadedBuildStamp = `${formatLocalStamp(newest)}${anyCached ? ' (cached)' : ''}`;
+    const elMeta = optById('badge-menu-version');
+    if (elMeta) {
+      elMeta.textContent = loadedBuildStamp;
+      elMeta.classList.remove('hidden');
+    }
+  });
 }
 
 export function createEditorEngine(driver, hostCtx = null) {
@@ -169,11 +239,14 @@ export function createEditorEngine(driver, hostCtx = null) {
     sidebarOpen: true,
     alsoStoreToSynth: true,
     setupGuideDismissed: false,
+    selfTestOpts: { roundTrip: true, wholePatch: true, audible: true },
 
     pendingFetchTimer: null,
     bankFetchResolver: null,
+    selftestFetchResolver: null,
     bankTransferActive: false,
     bankTransferCancel: false,
+    selftestActive: false,
     paramPushActive: false,
 
     // Disconnected Scratch Buffer (never overwrites stored slots until Save/Store)
@@ -310,6 +383,10 @@ export function createEditorEngine(driver, hostCtx = null) {
     btnSetupClose: optById('btn-setup-close'),
     btnOpenSetupGuide: optById('btn-open-setup-guide'),
 
+    // Live Hardware Self-Test dialog (shared top-level)
+    btnOpenSelftest: optById('btn-open-selftest'),
+    selftestDialog: optById('selftest-dialog'),
+
     // Pull from File dialog
     bankBrowserDialog: byId('bank-browser-dialog'),
     btnCloseBrowser: byId('btn-close-browser'),
@@ -366,6 +443,7 @@ export function createEditorEngine(driver, hostCtx = null) {
         sidebarOpen: state.sidebarOpen,
         alsoStoreToSynth: state.alsoStoreToSynth,
         setupGuideDismissed: state.setupGuideDismissed,
+        selfTestOpts: state.selfTestOpts,
       };
       if (supportsFollowKnobs) data.followKnobs = state.followKnobs;
       localStorage.setItem(meta.prefsStorageKey, JSON.stringify(data));
@@ -542,6 +620,7 @@ export function createEditorEngine(driver, hostCtx = null) {
 
     blinkMidiLed('kbd');
 
+    const busy = state.bankTransferActive || state.selftestActive;
     const type = status & 0xF0;
     const outStatus = type | ((state.channel - 1) & 0x0F);
     let outBytes = null;
@@ -558,12 +637,12 @@ export function createEditorEngine(driver, hostCtx = null) {
         const ch = kbdHeldNotes.get(note) ?? state.channel;
         kbdHeldNotes.delete(note);
         outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
-      } else if (!state.bankTransferActive) {
+      } else if (!busy) {
         kbdHeldNotes.set(note, state.channel);
         outBytes = [outStatus, note, vel];
       }
     } else if (type === 0xA0 && data.length >= 3) {
-      if (!state.bankTransferActive) {
+      if (!busy) {
         outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
       }
     } else if (type === 0xB0 && data.length >= 3) {
@@ -574,7 +653,7 @@ export function createEditorEngine(driver, hostCtx = null) {
           kbdHeldNotes.clear();
           kbdSustainChannel = null;
           outBytes = [outStatus, cc, val];
-        } else if (!state.bankTransferActive) {
+        } else if (!busy) {
           if (cc === 64) {
             kbdSustainChannel = val >= 64 ? state.channel : null;
           } else if (cc === 121) {
@@ -584,11 +663,11 @@ export function createEditorEngine(driver, hostCtx = null) {
         }
       }
     } else if (type === 0xD0 && data.length >= 2) {
-      if (!state.bankTransferActive) {
+      if (!busy) {
         outBytes = [outStatus, data[1] & 0x7F];
       }
     } else if (type === 0xE0 && data.length >= 3) {
-      if (!state.bankTransferActive) {
+      if (!busy) {
         outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
       }
     }
@@ -854,6 +933,445 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (el.setupGuideDialog.open) el.setupGuideDialog.close();
   }
 
+  // ==================== LIVE HARDWARE SELF-TEST ====================
+  function waitForSelfTestReply(triggerFn, timeoutMs) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (state.selftestFetchResolver === onReply) state.selftestFetchResolver = null;
+        resolve(null);
+      }, timeoutMs);
+      const onReply = (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (state.selftestFetchResolver === onReply) state.selftestFetchResolver = null;
+        resolve(res?.patch || null);
+      };
+      state.selftestFetchResolver = onReply;
+      Promise.resolve()
+        .then(() => triggerFn())
+        .catch(() => onReply(null));
+    });
+  }
+
+  function buildSelfTestEnv({ show } = {}) {
+    // Only synths with a true Edit Buffer read opcode reflect live param edits on read-back;
+    // borrowed RAM/flash scratch slots hold the last dumped patch, not live CC/param changes.
+    const canReadScratch = Boolean(hasEditBufFetch);
+    const canStoreSlots = Boolean(
+      midiApi.storeSlotToHardware && midiApi.requestPatch && memory?.userSlots?.length
+    );
+    const fetchTimeoutMs = Math.max(
+      1500,
+      midiApi.singleFetchTimeoutMs ?? midiApi.groupFetchTimeoutMs ?? 2000
+    );
+    const fetchGapMs = Math.max(40, midiApi.groupFetchDelayMs ?? 40);
+    const storeSettleMs = Math.max(220, (midiApi.groupStoreDelayMs ?? 150) + 100);
+
+    return {
+      synthName: meta.synthName,
+      params: paramsApi,
+      patch: patchApi,
+      midi: midiApi,
+      encodeCtx: ctx,
+      memory,
+      canReadScratch,
+      canStoreSlots,
+      send: (messages, description) => sendRawMidi(messages, description),
+      writeScratch: async (patchObj) => {
+        const ok = Boolean(sendScratchLive(patchObj, { label: 'Self-Test', quiet: true }));
+        if (ok) await sleep(80);
+        return ok;
+      },
+      readScratch: () => {
+        if (!state.midiOut || !state.midiIn || !hasEditBufFetch) return Promise.resolve(null);
+        return waitForSelfTestReply(
+          () =>
+            midiApi.requestEditBufferFetch
+              ? midiApi.requestEditBufferFetch(ctx)
+              : midiApi.requestEditBuffer(ctx),
+          fetchTimeoutMs
+        );
+      },
+      readSlot: (addr) => {
+        if (!state.midiOut || !state.midiIn || !midiApi.requestPatch) return Promise.resolve(null);
+        return waitForSelfTestReply(
+          () => midiApi.requestPatch(ctx, addr, { isGroupFetch: false }),
+          fetchTimeoutMs
+        );
+      },
+      storeSlot: async (addr, patchObj) => {
+        if (!state.midiOut || !midiApi.storeSlotToHardware) return false;
+        const raw = patchApi.clone(patchObj);
+        const name = patchApi.getName(raw) || 'SELFTEST';
+        const hwPatch = patchApi.prepareHardwarePatch
+          ? patchApi.prepareHardwarePatch(raw, { isEmpty: false, name })
+          : raw;
+        const res = await midiApi.storeSlotToHardware(ctx, addr, hwPatch, {
+          name,
+          isEmpty: false,
+          isScratchStore: false,
+          isGroupStore: false,
+        });
+        return Boolean(res);
+      },
+      sleep,
+      channel: () => state.channel,
+      show,
+      timing: {
+        paramDelayMs: Math.max(12, midiApi.editThrottleMs ?? 20),
+        settleMs: 70,
+        storeSettleMs,
+        fetchGapMs,
+        estFetchMs: Math.max(220, fetchGapMs),
+        estStoreMs: Math.max(250, storeSettleMs),
+      },
+      info: {
+        portOut: state.midiOut?.name || '-',
+        portIn: state.midiIn?.name || '-',
+        channel: state.channel,
+        build: loadedBuildStamp || '',
+      },
+    };
+  }
+
+  async function openSelfTestDialog() {
+    const dlg = el.selftestDialog;
+    if (!dlg || dlg.open) return;
+    if (state.bankTransferActive || state.selftestActive) {
+      setActionStatus('Wait for the active transfer to finish first', 'error');
+      return;
+    }
+    if (!(await guardUnsavedChanges('run the hardware self-test'))) return;
+    if (!(await guardUnsavedGroup('run the hardware self-test'))) return;
+
+    const titleEl = optById('selftest-title');
+    const slotsNoteEl = optById('selftest-slots-note');
+    const scopeEl = optById('selftest-scope');
+    const blockedEl = optById('selftest-blocked');
+    const optionsPanel = optById('selftest-options-panel');
+    const progressWrap = optById('selftest-progress-wrap');
+    const statusTextEl = optById('selftest-status-text');
+    const progressPctEl = optById('selftest-progress-pct');
+    const progressBarEl = optById('selftest-progress-bar');
+    const reportEl = optById('selftest-report');
+    const chkRoundTrip = optById('chk-selftest-roundtrip');
+    const chkWhole = optById('chk-selftest-whole');
+    const chkAudible = optById('chk-selftest-audible');
+    const chkAllowUnreadable = optById('chk-selftest-allow-unreadable');
+    const btnCopy = optById('btn-selftest-copy');
+    const btnClose = optById('btn-selftest-close');
+    const btnAbort = optById('btn-selftest-abort');
+    const btnRun = optById('btn-selftest-run');
+
+    if (titleEl) titleEl.textContent = `${meta.synthName} — Hardware Self-Test`;
+    if (chkRoundTrip) chkRoundTrip.checked = state.selfTestOpts.roundTrip !== false;
+    if (chkWhole) chkWhole.checked = hasEditBufFetch && state.selfTestOpts.wholePatch !== false;
+    if (chkAudible) chkAudible.checked = state.selfTestOpts.audible !== false;
+    if (chkAllowUnreadable) chkAllowUnreadable.checked = false;
+
+    const readOpts = () => ({
+      roundTrip: Boolean(chkRoundTrip?.checked),
+      wholePatch: Boolean(hasEditBufFetch && chkWhole?.checked),
+      audible: Boolean(chkAudible?.checked),
+      allowUnreadableSlots: Boolean(chkAllowUnreadable?.checked),
+    });
+
+    const previewRunner = createSelfTestRunner(buildSelfTestEnv());
+
+    const baseTitle = typeof document?.title === 'string' ? document.title : null;
+    const setTabTitle = (nextTitle) => {
+      if (baseTitle !== null) document.title = nextTitle;
+    };
+
+    let running = false;
+    let aborted = false;
+    let lastReport = '';
+
+    const setCheckboxesDisabled = (disabled) => {
+      if (chkRoundTrip) chkRoundTrip.disabled = disabled;
+      if (chkWhole) chkWhole.disabled = disabled || !hasEditBufFetch;
+      if (chkAudible) chkAudible.disabled = disabled;
+      if (chkAllowUnreadable) chkAllowUnreadable.disabled = disabled;
+    };
+
+    const refreshScope = () => {
+      const opts = readOpts();
+      const info = previewRunner.plan(opts);
+      const anySelected = opts.roundTrip || opts.wholePatch || opts.audible;
+      const needsIn = opts.roundTrip || opts.wholePatch;
+
+      if (slotsNoteEl) {
+        slotsNoteEl.textContent = info.slots.length
+          ? `User slots touched: ${info.slots.map((s) => s.code).join(', ')} (last ${info.slots.length} user slot${info.slots.length === 1 ? '' : 's'}, excluding any scratch slot).`
+          : 'No user slots will be written with these options (only the live scratch patch).';
+      }
+
+      if (scopeEl) {
+        if (!anySelected) {
+          scopeEl.textContent = 'Select at least one test above.';
+        } else {
+          const parts = [];
+          if (info.scratchWrites > 0) parts.push(`${info.scratchWrites} scratch writes`);
+          if (info.slotStores > 0 && info.slots.length) {
+            parts.push(`${info.slotStores} stores across ${info.slots.map((s) => s.code).join(', ')}`);
+          }
+          if (opts.audible) parts.push('25 audible notes');
+          parts.push(info.durationText);
+          const notes = [];
+          if (info.dumpOnlyCount > 0) notes.push(`${info.dumpOnlyCount} dump-only, whole-patch path only`);
+          if (!hasEditBufFetch) notes.push('no Edit Buffer read-back on this synth — user slots + audible only');
+          const suffix = notes.length ? ` (${notes.join('; ')})` : '';
+          scopeEl.textContent = `Will test ${info.liveCount} live parameters — ${parts.join(', ')}.${suffix}`;
+        }
+      }
+
+      let blockReason = '';
+      if (!state.midiOut) {
+        blockReason = `Connect a To Synth port (${meta.synthName} MIDI IN) before running the self-test.`;
+      } else if (needsIn && !state.midiIn) {
+        blockReason = `Connect a From Synth port (${meta.synthName} MIDI OUT) to verify hardware read-back.`;
+      } else if (!anySelected) {
+        blockReason = 'Select at least one test to run.';
+      }
+
+      if (blockedEl) {
+        blockedEl.textContent = blockReason;
+        blockedEl.classList.toggle('hidden', !blockReason);
+      }
+      if (btnRun) btnRun.disabled = running || Boolean(blockReason);
+    };
+
+    // Reset UI to pre-run state
+    dlg.classList.remove('selftest-running');
+    optionsPanel?.classList.remove('hidden');
+    progressWrap?.classList.add('hidden');
+    progressWrap?.classList.remove('is-done', 'is-error');
+    if (progressBarEl) progressBarEl.style.width = '0%';
+    if (progressPctEl) progressPctEl.textContent = '0%';
+    if (statusTextEl) statusTextEl.textContent = 'Preparing…';
+    reportEl?.classList.add('hidden');
+    if (reportEl) reportEl.textContent = '';
+    btnCopy?.classList.add('hidden');
+    btnAbort?.classList.add('hidden');
+    if (btnClose) {
+      btnClose.textContent = 'Cancel';
+      btnClose.disabled = false;
+    }
+    if (btnRun) {
+      btnRun.textContent = 'Run Self-Test';
+      btnRun.classList.remove('hidden');
+    }
+    setCheckboxesDisabled(false);
+    refreshScope();
+
+    const onOptChange = () => {
+      const opts = readOpts();
+      state.selfTestOpts = {
+        roundTrip: opts.roundTrip,
+        wholePatch: opts.wholePatch,
+        audible: opts.audible,
+      };
+      savePrefs();
+      refreshScope();
+    };
+
+    const onRun = async () => {
+      if (running) return;
+      const opts = readOpts();
+      state.selfTestOpts = {
+        roundTrip: opts.roundTrip,
+        wholePatch: opts.wholePatch,
+        audible: opts.audible,
+      };
+      savePrefs();
+
+      running = true;
+      aborted = false;
+      lastReport = '';
+      state.selftestActive = true;
+      cancelParamPush();
+      clearEditThrottle();
+      kbdController.releaseAll(false);
+
+      dlg.classList.add('selftest-running');
+      setTabTitle(`🧪 0% ${meta.synthName}`);
+      setCheckboxesDisabled(true);
+      progressWrap?.classList.remove('hidden', 'is-done', 'is-error');
+      if (progressBarEl) progressBarEl.style.width = '2%';
+      if (progressPctEl) progressPctEl.textContent = '0%';
+      if (statusTextEl) statusTextEl.textContent = 'Starting hardware self-test…';
+      reportEl?.classList.remove('hidden');
+      if (reportEl) reportEl.textContent = '';
+      btnRun?.classList.add('hidden');
+      btnAbort?.classList.remove('hidden');
+      if (btnAbort) btnAbort.disabled = false;
+      btnCopy?.classList.add('hidden');
+      if (btnClose) btnClose.disabled = true;
+
+      // Snapshot user's current scratch patch & UI state so live sliders can animate
+      // without clobbering localStorage, then restore cleanly in finally.
+      const savedScratch = {
+        patch: patchApi.clone(state.patch),
+        cleanPatch: patchApi.clone(state.cleanPatch),
+        origin: { ...state.origin },
+        scratchDirty: state.scratchDirty,
+        comparingOriginal: state.comparingOriginal,
+      };
+
+      const showLivePatch = (workPatch) => {
+        if (!workPatch) return;
+        state.patch = patchApi.clone(workPatch);
+        state.cleanPatch = state.patch;
+        state.comparingOriginal = false;
+        paramControls.syncAll();
+        updateAllEnvelopePreviews();
+        uiApi.syncCustomControls?.(ctx, state.patch);
+      };
+
+      const runner = createSelfTestRunner(buildSelfTestEnv({ show: showLivePatch }));
+      let result = null;
+      try {
+        result = await runner.run(opts, {
+          isAborted: () => aborted,
+          onProgress: ({ fraction, text, hasFailure }) => {
+            const pct = Math.max(0, Math.min(100, Math.round((fraction || 0) * 100)));
+            if (progressBarEl) progressBarEl.style.width = `${pct}%`;
+            if (progressPctEl) progressPctEl.textContent = `${pct}%`;
+            if (statusTextEl && text) statusTextEl.textContent = text;
+            if (running) {
+              setTabTitle(`${hasFailure ? '⚠️' : '🧪'} ${pct}% ${meta.synthName}`);
+            }
+          },
+          onReport: (text) => {
+            lastReport = text;
+            if (reportEl) {
+              const nearBottom =
+                reportEl.scrollHeight - reportEl.scrollTop - reportEl.clientHeight < 36;
+              reportEl.textContent = text;
+              if (nearBottom) reportEl.scrollTop = reportEl.scrollHeight;
+            }
+          },
+        });
+      } finally {
+        running = false;
+        state.selftestActive = false;
+        state.selftestFetchResolver = null;
+
+        state.patch = savedScratch.patch;
+        state.cleanPatch = savedScratch.cleanPatch;
+        state.origin = savedScratch.origin;
+        state.scratchDirty = savedScratch.scratchDirty;
+        state.comparingOriginal = savedScratch.comparingOriginal;
+        refreshAllControls();
+        renderBankSidebar();
+        if (state.midiOut) {
+          sendScratchLive(
+            state.comparingOriginal ? state.cleanPatch : state.patch,
+            { label: state.origin.label, quiet: true }
+          );
+        }
+
+        dlg.classList.remove('selftest-running');
+        setCheckboxesDisabled(false);
+        btnAbort?.classList.add('hidden');
+        if (btnClose) {
+          btnClose.textContent = 'Close';
+          btnClose.disabled = false;
+        }
+        if (btnRun) {
+          btnRun.textContent = 'Run Again';
+          btnRun.classList.remove('hidden');
+        }
+        if (lastReport) btnCopy?.classList.remove('hidden');
+
+        const ok = Boolean(result && !result.aborted && !result.fatal && result.failures === 0);
+        setTabTitle(`${ok ? '✅' : '⚠️'} ${meta.synthName}`);
+        progressWrap?.classList.toggle('is-done', ok);
+        progressWrap?.classList.toggle('is-error', !ok);
+        if (progressBarEl) progressBarEl.style.width = '100%';
+        if (progressPctEl) progressPctEl.textContent = '100%';
+        if (statusTextEl) {
+          statusTextEl.textContent = result?.aborted
+            ? 'Self-test aborted — slots restored where possible'
+            : result?.fatal
+              ? `Stopped: ${result.fatal}`
+              : ok
+                ? 'Self-test complete — 0 failures'
+                : `Self-test complete — ${result?.failures ?? 0} failure${result?.failures === 1 ? '' : 's'}`;
+        }
+        refreshScope();
+      }
+    };
+
+    const onAbort = () => {
+      if (!running) return;
+      aborted = true;
+      if (btnAbort) btnAbort.disabled = true;
+      if (statusTextEl) statusTextEl.textContent = 'Aborting and restoring slots…';
+      if (state.selftestFetchResolver) {
+        const fn = state.selftestFetchResolver;
+        state.selftestFetchResolver = null;
+        fn(null);
+      }
+    };
+
+    const onCopy = async () => {
+      if (!lastReport) return;
+      try {
+        await navigator.clipboard.writeText(lastReport);
+        if (btnCopy) {
+          const orig = btnCopy.textContent;
+          btnCopy.textContent = 'Copied!';
+          setTimeout(() => {
+            if (btnCopy) btnCopy.textContent = orig;
+          }, 1400);
+        }
+      } catch {
+        setActionStatus('Clipboard copy unavailable', 'error');
+      }
+    };
+
+    const cleanup = () => {
+      chkRoundTrip?.removeEventListener('change', onOptChange);
+      chkWhole?.removeEventListener('change', onOptChange);
+      chkAudible?.removeEventListener('change', onOptChange);
+      chkAllowUnreadable?.removeEventListener('change', onOptChange);
+      btnRun?.removeEventListener('click', onRun);
+      btnAbort?.removeEventListener('click', onAbort);
+      btnCopy?.removeEventListener('click', onCopy);
+      btnClose?.removeEventListener('click', onClose);
+      dlg.removeEventListener('cancel', onNativeCancel);
+    };
+
+    const onClose = () => {
+      if (running) return;
+      if (baseTitle !== null) document.title = baseTitle;
+      cleanup();
+      if (dlg.open) dlg.close();
+    };
+
+    const onNativeCancel = (e) => {
+      e.preventDefault();
+      if (!running) onClose();
+    };
+
+    chkRoundTrip?.addEventListener('change', onOptChange);
+    chkWhole?.addEventListener('change', onOptChange);
+    chkAudible?.addEventListener('change', onOptChange);
+    chkAllowUnreadable?.addEventListener('change', onOptChange);
+    btnRun?.addEventListener('click', onRun);
+    btnAbort?.addEventListener('click', onAbort);
+    btnCopy?.addEventListener('click', onCopy);
+    btnClose?.addEventListener('click', onClose);
+    dlg.addEventListener('cancel', onNativeCancel);
+
+    dlg.showModal();
+  }
+
   function openDeepDiveTab(tabId, { scroll = true } = {}) {
     if (el.deepDrawer) el.deepDrawer.open = true;
     (paneRoot.querySelectorAll ? paneRoot : document).querySelectorAll('.deep-tab').forEach((btn) => {
@@ -988,6 +1506,7 @@ export function createEditorEngine(driver, hostCtx = null) {
           el.storeGroupDialog?.open ||
           el.unsavedDialog.open ||
           el.setupGuideDialog?.open ||
+          el.selftestDialog?.open ||
           extras.some((d) => d?.open)
       );
     },
@@ -2160,6 +2679,11 @@ export function createEditorEngine(driver, hostCtx = null) {
         clearTimeout(state.pendingFetchTimer);
         state.pendingFetchTimer = null;
       }
+      if (state.selftestFetchResolver) {
+        const fn = state.selftestFetchResolver;
+        state.selftestFetchResolver = null;
+        fn(null);
+      }
     },
     startPendingFetchTimer: (label, timeoutMs = 2500) => {
       if (state.pendingFetchTimer) clearTimeout(state.pendingFetchTimer);
@@ -2183,6 +2707,12 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (state.pendingFetchTimer) {
         clearTimeout(state.pendingFetchTimer);
         state.pendingFetchTimer = null;
+      }
+      if (state.selftestFetchResolver) {
+        const fn = state.selftestFetchResolver;
+        state.selftestFetchResolver = null;
+        fn({ patch: fetchedPatch, checksumOk });
+        return;
       }
       let effectiveOrigin = origin;
       let effectiveName = patchName;
@@ -2429,6 +2959,9 @@ export function createEditorEngine(driver, hostCtx = null) {
           closeSetupGuide();
         });
       }
+      if (el.btnOpenSelftest && el.selftestDialog) {
+        el.btnOpenSelftest.addEventListener('click', () => openSelfTestDialog());
+      }
     }
 
     // Compare & Revert
@@ -2637,6 +3170,13 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (typeof prefs.sidebarOpen === 'boolean') state.sidebarOpen = prefs.sidebarOpen;
     if (typeof prefs.alsoStoreToSynth === 'boolean') state.alsoStoreToSynth = prefs.alsoStoreToSynth;
     if (typeof prefs.setupGuideDismissed === 'boolean') state.setupGuideDismissed = prefs.setupGuideDismissed;
+    if (prefs.selfTestOpts && typeof prefs.selfTestOpts === 'object') {
+      state.selfTestOpts = {
+        roundTrip: prefs.selfTestOpts.roundTrip !== false,
+        wholePatch: prefs.selfTestOpts.wholePatch !== false,
+        audible: prefs.selfTestOpts.audible !== false,
+      };
+    }
 
     if (!isSharedHost) {
       el.midiChannel.value = String(state.channel);
@@ -2676,6 +3216,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     kbdController.updateDisplay();
     if (!isSharedHost) {
       midiHost.init();
+      probeLoadedBuildStamp();
     }
     await groupFileIO.restoreHandle();
     renderBankSidebar();
@@ -2686,6 +3227,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     ctx,
     state,
     driver,
+    openSelfTestDialog,
     onSharedConnectionChange: (info) => {
       state.midiAccess = info.midiAccess;
       state.kbdIn = info.kbdIn;
@@ -2758,6 +3300,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
     chkSetupDontShow: optById('chk-setup-dont-show'),
     btnSetupClose: optById('btn-setup-close'),
     btnOpenSetupGuide: optById('btn-open-setup-guide'),
+    btnOpenSelftest: optById('btn-open-selftest'),
   };
 
   let activeModeId = normalizedModes[initialIndex].id;
@@ -2860,7 +3403,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
 
   function anyTransferActive() {
     for (const eng of enginesById.values()) {
-      if (eng.state.bankTransferActive) return true;
+      if (eng.state.bankTransferActive || eng.state.selftestActive) return true;
     }
     return false;
   }
@@ -3223,6 +3766,11 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
         closeSetupGuide();
       });
     }
+    if (topEl.btnOpenSelftest) {
+      topEl.btnOpenSelftest.addEventListener('click', () => {
+        getActiveEngine()?.openSelfTestDialog?.();
+      });
+    }
 
     topEl.modeSwitch?.querySelectorAll?.('.mode-switch-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3237,6 +3785,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
     }
 
     sharedMidiHost.init();
+    probeLoadedBuildStamp();
   }
 
   return {

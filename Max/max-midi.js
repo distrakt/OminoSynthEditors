@@ -283,7 +283,7 @@ export const PARAMETERS = [
     max: 1,
     bits: 1,
     options: ['Triangle', 'Square'],
-    hint: '0=Triangle (vibrato), 1=Square (trill); SysEx Z6 stores 1=Tri per Table 1',
+    hint: '0=Triangle (vibrato), 1=Square (trill); verified same polarity for CC #19 and SysEx Z6',
   },
 
   // ======================== FILTER ========================
@@ -567,7 +567,7 @@ const SWITCH_BIT_MAP = [
   { paramId: 7,  offset: 117, bits: 1 },                  // Z3: OSC ENV INVERT (Byte 14: b5)
   { paramId: 24, offset: 118, bits: 1 },                  // Z4: FIL ENV INVERT (Byte 14: b6)
   // bit 119 (Byte 14: b7) = Z5 Unison on Six-Trak (preserved losslessly in patch.bytes)
-  { paramId: 19, offset: 120, bits: 1, invBool: true },   // Z6: LFO SHAPE (1=Tri on wire, 0=Tri in UI)
+  { paramId: 19, offset: 120, bits: 1 },                  // Z6: LFO SHAPE (verified HW: 0=Tri, 1=Square — same as CC #19)
   { paramId: 5,  offset: 121, bits: 1 },                  // Z7: LFO OSC        (Byte 15: b1)
   { paramId: 16, offset: 122, bits: 1 },                  // Z8: LFO PULSE      (Byte 15: b2)
   { paramId: 29, offset: 123, bits: 1 },                  // Z9: LFO FILTER     (Byte 15: b3)
@@ -691,7 +691,7 @@ export function createInitPatch(variant = 'saw') {
   const name = variant === 'pulse' ? 'Init Pulse' : 'Init Saw';
   const patch = { name, bytes };
 
-  // Initialize all 35 parameters cleanly (crucially sets #19 LFO SHAPE = 0 -> Z6 = 1)
+  // Initialize all 35 parameters cleanly (sets #19 LFO SHAPE = 0 -> Z6 = 0 Triangle)
   for (const p of PARAMETERS) {
     setParamValue(patch, p, 0);
   }

@@ -9,6 +9,7 @@ import * as xd5Midi from '../XD5/xd5-midi.js';
 import * as jp8000Midi from '../JP8000/jp8000-midi.js';
 import * as dm12Midi from '../DeepMind12/deepmind12-midi.js';
 import * as blofeldMidi from '../Blofeld/blofeld-midi.js';
+import * as fb01Midi from '../FB01/fb01-midi.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error('ASSERT FAILED: ' + msg);
@@ -359,6 +360,39 @@ verifyPureModule('Blofeld', {
   const firstFxSubIdx = blofeldMidi.PARAMETERS.findIndex((x) => Boolean(x.fxSlot));
   assert(fx1Idx >= 0 && fx2Idx > fx1Idx && firstFxSubIdx > fx2Idx,
     'Blofeld effect1type & effect2type must precede FX sub-params');
+}
+
+verifyPureModule('FB-01', {
+  parameters: fb01Midi.PARAMETERS,
+  createInitPatch: fb01Midi.createInitPatch,
+  clonePatch: fb01Midi.clonePatch,
+  getParamValue: fb01Midi.getParamValue,
+  setParamValue: fb01Midi.setParamValue,
+  formatValue: fb01Midi.formatParamValue,
+  encodeParamMessages: (patch, p) => fb01Midi.encodeParamMessages(patch, p, { channel: 2, instrument: 1 }),
+  expectedTotal: 84,
+  expectedWireUnits: 47,
+  expectedDumpOnly: 0,
+});
+
+// Verify FB-01 Table 2 nibblization + split-byte KLS Type + lossless reserved byte preservation
+{
+  const p = fb01Midi.createInitPatch('saw');
+  p.bytes[0x35] = 0x77;
+  fb01Midi.setParamValue(p, 'alg', 4);
+  fb01Midi.setParamValue(p, 'fb', 6);
+  const algMsg = fb01Midi.encodeParamMessages(p, 'alg', { channel: 1, instrument: 0 });
+  assert(
+    algMsg.length === 9 && algMsg[4] === 0x18 && algMsg[5] === 0x4c && algMsg[6] === 0x04 && algMsg[7] === 0x03,
+    'FB-01 alg/fb Table 2 frame invalid'
+  );
+  fb01Midi.setParamValue(p, 'op1_klstype', 3);
+  const klsMsgs = fb01Midi.encodeParamMessages(p, 'op1_klstype', { channel: 1, instrument: 0 });
+  assert(
+    Array.isArray(klsMsgs) && klsMsgs.length === 2 && klsMsgs[0][5] === 0x69 && klsMsgs[1][5] === 0x6b,
+    'FB-01 op1_klstype must emit two Table 2 frames (69H & 6BH)'
+  );
+  assert(p.bytes[0x35] === 0x77, 'FB-01 setParamValue clobbered reserved byte');
 }
 
 // ==================== 2. ENGINE INTEGRATION: OPTION-CLICK RESEND & DIFF ====================
@@ -1095,4 +1129,64 @@ function setupFakeDom(html) {
     `Blofeld Edit Buffer Fetch expected 9B SNDR 7F 00, got ${JSON.stringify(sent.map((m) => Array.from(m)))}`);
 
   print('OK: Blofeld Option-click Resend Params & Fetch (283x SNDP, Mod/Modf/Arp, SNDR/EditBuf).');
+}
+
+// Verify Option-click Resend Params + Fetch on Yamaha FB-01
+{
+  const { byId } = setupFakeDom(readFile('./FB01/index.html'));
+  const sent = [];
+  const fakeIn = { id: 'in-fb01', name: 'Virtual FB-01', onmidimessage: null };
+  const fakeOut = { id: 'out-fb01', name: 'Virtual FB-01', send: (b) => sent.push(new Uint8Array(b)) };
+  globalThis.navigator.requestMIDIAccess = async () => ({
+    inputs: new Map([['in-fb01', fakeIn]]),
+    outputs: new Map([['out-fb01', fakeOut]]),
+    onstatechange: null,
+  });
+
+  await import('../FB01/app.js');
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  byId.get('midi-in').value = 'in-fb01';
+  byId.get('midi-in').emit('change');
+  const midiOutSel = byId.get('midi-out');
+  midiOutSel.value = 'out-fb01';
+  midiOutSel.emit('change');
+
+  const btnResend = byId.get('btn-resend');
+  const statusEl = byId.get('action-status');
+  assert(btnResend.title.includes('Option/Alt-click'), 'FB-01 btn-resend tooltip should mention Option/Alt-click');
+
+  globalThis.emitWindow('keydown', { key: 'Alt' });
+  assert(btnResend.textContent === 'Resend Params', `FB-01 expected Resend Params on Alt, got "${btnResend.textContent}"`);
+  globalThis.emitWindow('keyup', { key: 'Alt' });
+  assert(btnResend.textContent === 'Resend', `FB-01 expected Resend on Alt up, got "${btnResend.textContent}"`);
+
+  // Normal click -> 139B Instrument Edit Buffer Voice Dump (08H)
+  sent.length = 0;
+  btnResend.emit('click', { altKey: false });
+  assert(sent.length === 1 && sent[0].length === 139 && sent[0][2] === 0x75 && sent[0][4] === 0x08,
+    `FB-01 normal Resend expected 139B 08H SysEx, got ${sent.map((m) => m.length).join(',')}`);
+
+  // Option/Alt-click -> 47 wire units = 51 9B Table 2 SysEx frames (43 single-byte + 4x2 split KLS)
+  sent.length = 0;
+  btnResend.emit('click', { altKey: true });
+  for (let i = 0; i < 200; i++) await Promise.resolve();
+  assert(sent.length === 51, `FB-01 Option-click Resend expected 51 Table 2 frames (47 wire units), got ${sent.length}`);
+  assert(sent.every((m) => m.length === 9 && m[1] === 0x43 && m[2] === 0x75 && m[4] === 0x18 && m[5] >= 0x40),
+    'FB-01 Option-click Resend must emit only 9B Table 2 SysEx frames');
+  assert(statusEl.textContent.includes('47'), `Unexpected FB-01 status toast: "${statusEl.textContent}"`);
+
+  // Verify unified requestPatch (Table 1 Bank/Voice + 28H) & requestEditBuffer (28H)
+  sent.length = 0;
+  byId.get('btn-fetch-confirm').emit('click');
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert(sent.length >= 2 && sent[0][5] === 0x04 && sent[1][5] === 0x05,
+    `FB-01 Fetch expected Table 1 Bank/Voice select, got ${JSON.stringify(sent.map((m) => Array.from(m)))}`);
+
+  sent.length = 0;
+  byId.get('btn-fetch-editbuf').emit('click');
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  assert(sent.length === 1 && sent[0].length === 8 && sent[0][4] === 0x28,
+    `FB-01 Edit Buffer Fetch expected 8B 28H request, got ${JSON.stringify(sent.map((m) => Array.from(m)))}`);
+
+  print('OK: FB-01 Option-click Resend Params & Fetch (47 wire units = 51x 9B Table 2, 08H/28H EditBuf).');
 }
