@@ -7,6 +7,8 @@
  *   - 'cancel'       (stay on current scratch buffer)
  */
 
+import { hasUnsavedGroupWork } from './group-sidebar.js';
+
 export function createUnsavedDialog(dialogEl) {
   const titleEl = dialogEl.querySelector('.modal-header h2');
   const msgEl = dialogEl.querySelector('[data-role="unsaved-msg"]');
@@ -185,11 +187,17 @@ export function createUnsavedGuards(promptUnsaved, config) {
   }
 
   async function guardUnsavedGroup(nextActionLabel) {
-    if (!isFileDirty()) return true;
-
     const linked = Boolean(isFileLinked());
     const unsyncedCount = countUnsyncedSlots();
-    if (!linked && unsyncedCount === 0) return true;
+    if (
+      !hasUnsavedGroupWork({
+        fileLinked: linked,
+        fileDirty: isFileDirty(),
+        unsyncedSlots: unsyncedCount,
+      })
+    ) {
+      return true;
+    }
 
     const message = linked
       ? `Group "${getGroupDocLabel()}" has unsaved changes. Save to disk before you ${nextActionLabel}?`
@@ -262,6 +270,18 @@ export function createUnsavedGuards(promptUnsaved, config) {
     return choice === 'discard';
   }
 
+  async function confirmReplaceSlotFromFetch(code, slotName = '') {
+    const label = slotName ? `${code} ("${slotName}")` : code;
+    const choice = await promptUnsaved({
+      title: 'Replace Group Slot?',
+      message: `Group slot ${label} is not stored on ${synthName}. Replace it by fetching ${code} from ${synthName}?`,
+      primaryLabel: null,
+      secondaryLabel: null,
+      discardLabel: `Fetch ← ${code}`,
+    });
+    return choice === 'discard';
+  }
+
   async function confirmRevertFile(fileName) {
     const choice = await promptUnsaved({
       title: 'Revert to Saved File?',
@@ -279,6 +299,7 @@ export function createUnsavedGuards(promptUnsaved, config) {
     beforeSave,
     confirmClearSlot,
     confirmReplaceScratch,
+    confirmReplaceSlotFromFetch,
     confirmRevertFile,
   };
 }

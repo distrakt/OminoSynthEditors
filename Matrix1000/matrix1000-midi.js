@@ -550,11 +550,10 @@ export function packPatchBytes(patch) {
   // Bytes 104..133: 10 Matrix Modulation buses (Source, Amount, Destination)
   for (let i = 0; i < 10; i++) {
     const m = patch.mods?.[i] || { src: 0, amt: 0, dst: 0 };
-    const active = m.src > 0 && m.dst > 0;
     const base = 104 + i * 3;
-    bytes[base] = active ? (m.src & 0x1F) : 0;
-    bytes[base + 1] = active ? (Math.max(-63, Math.min(63, Math.round(m.amt))) & 0xFF) : 0;
-    bytes[base + 2] = active ? (m.dst & 0x3F) : 0;
+    bytes[base] = Math.max(0, Math.min(20, Math.round(m.src))) & 0x1F;
+    bytes[base + 1] = Math.max(-63, Math.min(63, Math.round(m.amt))) & 0xFF;
+    bytes[base + 2] = Math.max(0, Math.min(32, Math.round(m.dst))) & 0x3F;
   }
 
   return bytes;
@@ -674,11 +673,10 @@ export function encodeParamEdit(paramNum, value) {
  * F0 10 06 0B <path 0..9> <src 0..20> <val -63..+63> <dst 0..32> F7
  */
 export function encodeModEdit(path, src, amt, dst) {
-  const active = src > 0 && dst > 0;
   const p = Math.max(0, Math.min(9, Math.round(path))) & 0x7F;
-  const s = active ? (Math.max(0, Math.min(20, Math.round(src))) & 0x7F) : 0;
-  const a = active ? (Math.max(-63, Math.min(63, Math.round(amt))) & 0x7F) : 0;
-  const d = active ? (Math.max(0, Math.min(32, Math.round(dst))) & 0x7F) : 0;
+  const s = Math.max(0, Math.min(20, Math.round(src))) & 0x7F;
+  const a = Math.max(-63, Math.min(63, Math.round(amt))) & 0x7F;
+  const d = Math.max(0, Math.min(32, Math.round(dst))) & 0x7F;
   return new Uint8Array([0xF0, OBERHEIM_ID, MATRIX_DEVICE_ID, OPCODE_MOD_EDIT, p, s, a, d, 0xF7]);
 }
 

@@ -180,6 +180,11 @@ if (!sysexPreview.textContent.startsWith('F0 00 20 32 00 01 24 00 78 0F 03')) {
   throw new Error(`Unexpected SysEx preview header: ${sysexPreview.textContent.slice(0, 40)}`);
 }
 
+// Fresh boot starts calm before any edits
+if (elementsById.get('bank-synth-strip-text').textContent !== 'Fetch ← Synth or Open…') {
+  throw new Error(`Expected fresh calm strip "Fetch ← Synth or Open…", got "${elementsById.get('bank-synth-strip-text').textContent}"`);
+}
+
 // Verify Follow Knobs: incoming CC 15 (VCF Cutoff MSB=64) scales 7-bit cleanly & never echoes back!
 const sentBefore = sentMidi.length;
 midiInPort.onmidimessage({ data: new Uint8Array([0xB0, 15, 64]) });
@@ -233,11 +238,11 @@ if (!docDot || !docDot.classList.contains('unlinked')) {
 if (!nameInput || nameInput.value !== 'pro800-a00-a19.json' || !nameInput.classList.contains('unlinked')) {
   throw new Error(`Expected unlinked pro800-a00-a19.json filename, got "${nameInput?.value}" (${nameInput?.className})`);
 }
-if (synthStrip.textContent !== '20 not in synth') {
-  throw new Error(`Expected "20 not in synth" strip text, got "${synthStrip.textContent}"`);
+if (synthStrip.textContent !== '1 not in synth') {
+  throw new Error(`Expected "1 not in synth" after Follow Knobs edit on slot 0, got "${synthStrip.textContent}"`);
 }
 
-// Verify clickable red Synth dot stores single slot to Pro-800
+// Verify clickable Synth dot stores single slot to Pro-800 and wakes that row up
 const row0 = slotList.children[0];
 const meta0 = row0.children[2];
 const dotsWrap0 = meta0.children[1];
@@ -247,8 +252,8 @@ synthDotBtn0.dispatchEvent({ type: 'click', stopPropagation() {} });
 if (sentMidi.length !== sentBeforeSingle + 1 || sentMidi[sentMidi.length - 1].length !== 210) {
   throw new Error(`Expected 1 single-slot 210B SysEx store, got ${sentMidi.length - sentBeforeSingle} messages`);
 }
-if (elementsById.get('bank-synth-strip-text').textContent !== '19 of 20 not in synth') {
-  throw new Error(`Expected "19 of 20 not in synth" after single store, got "${elementsById.get('bank-synth-strip-text').textContent}"`);
+if (elementsById.get('bank-synth-strip-text').textContent !== '✓ 1 slot synced') {
+  throw new Error(`Expected "✓ 1 slot synced" after single store, got "${elementsById.get('bank-synth-strip-text').textContent}"`);
 }
 
 print(`PRO-800 BOOT & FOLLOW-KNOBS PASSED: totalControls=${totalControls}, sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}, chOpts=${chSelect.children.length}`);

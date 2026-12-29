@@ -5,18 +5,31 @@
  *   1. createBankStore() rejects missing/invalid/unknown config keys loudly.
  *   2. Every bank-store module (all 9 stores across 8 editors) exports defined
  *      functions, omits removed archive-shelf functions, and uses globally
- *      unique localStorage and IndexedDB keys.
- *   3. Working bank & scratch state round-trip cleanly.
- *   4. Corrupt, legacy, or cross-synth localStorage payloads reset safely
+ *      unique sessionStorage and IndexedDB keys.
+ *   3. Working bank & scratch state round-trip cleanly in sessionStorage
+ *      (leaving localStorage strictly for long-lived rig prefs).
+ *   4. Corrupt, legacy, or cross-synth sessionStorage payloads reset safely
  *      without throwing and populate consumeStorageResetNotice().
  *   5. Malformed or cross-synth .json files are rejected cleanly by parseBankJson().
  */
 
 const storage = new Map();
+const localWriteLog = [];
 const writeLog = [];
 const idbOpens = [];
 
 globalThis.localStorage = {
+  getItem() {
+    return null;
+  },
+  setItem(key) {
+    localWriteLog.push(String(key));
+  },
+  removeItem() {},
+  clear() {},
+};
+
+globalThis.sessionStorage = {
   getItem(key) {
     const k = String(key);
     return storage.has(k) ? storage.get(k) : null;
@@ -45,6 +58,12 @@ globalThis.indexedDB = {
 };
 
 import { createBankStore } from '../common/bank-store-factory.js';
+import { createStorySuite } from './story-harness.mjs';
+
+const stories = createStorySuite(
+  'Session vs. Rig Persistence',
+  typeof arguments !== 'undefined' ? arguments : []
+);
 
 const STORES = [
   { label: 'Max', path: '../Max/bank-store.js' },
@@ -133,17 +152,17 @@ function isValidKey(raw) {
 
 function recordStorageKey(label, kind, writes) {
   if (writes.length !== 1) {
-    failures.push(`${label} ${kind}: expected 1 localStorage write, saw ${writes.length}`);
+    failures.push(`${label} ${kind}: expected 1 sessionStorage write, saw ${writes.length}`);
     return null;
   }
   const { rawKey, key } = writes[0];
   if (!isValidKey(rawKey)) {
-    failures.push(`${label} ${kind}: invalid localStorage key ${JSON.stringify(rawKey)}`);
+    failures.push(`${label} ${kind}: invalid sessionStorage key ${JSON.stringify(rawKey)}`);
     return null;
   }
   const prev = seenStorageKeys.get(key);
   if (prev) {
-    failures.push(`${label} ${kind}: localStorage key "${key}" collides with ${prev}`);
+    failures.push(`${label} ${kind}: sessionStorage key "${key}" collides with ${prev}`);
     return null;
   }
   seenStorageKeys.set(key, `${label}.${kind}`);
@@ -291,6 +310,20 @@ for (const entry of STORES) {
   }
 }
 
+stories.story(
+  'Workbench lives in sessionStorage; rig prefs stay in localStorage',
+  'A web synth editor feels more ephemeral than a desktop app: hitting Reload keeps your live workbench intact, closing the tab over the weekend gives you a calm fresh slate, while MIDI ports and channel prefs stay remembered long-term.',
+  () => {
+    if (localWriteLog.length > 0) {
+      throw new Error(
+        `Workbench bank-stores must use sessionStorage, not localStorage (saw ${localWriteLog.join(', ')})`
+      );
+    }
+  }
+);
+
+await stories.run();
+
 if (failures.length > 0) {
   print(`FAIL: bank-store verification found ${failures.length} issue(s):`);
   for (const msg of failures) {
@@ -299,6 +332,8 @@ if (failures.length > 0) {
   throw new Error(`${failures.length} bank-store contract failure(s)`);
 }
 
-print(
-  `OK: All ${STORES.length} bank stores passed contract, strict validator, key-uniqueness, resilience, and round-trip checks.`
-);
+if (!stories.showStories) {
+  print(
+    `OK: All ${STORES.length} bank stores passed contract, strict validator, key-uniqueness, resilience, and round-trip checks.`
+  );
+}

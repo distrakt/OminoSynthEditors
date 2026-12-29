@@ -21,9 +21,8 @@ class FakeElement {
     this.tagName = tag.toUpperCase();
     this.attrs = { ...attrs };
     this.id = attrs.id || '';
-    this.className = attrs.class || '';
     this.classList = new FakeClassList(this);
-    if (this.className) this.className.split(/\s+/).forEach(c => c && this.classList.add(c));
+    this.className = attrs.class || '';
     this.dataset = {};
     for (const [k, v] of Object.entries(attrs)) {
       if (k.startsWith('data-')) {
@@ -40,6 +39,11 @@ class FakeElement {
     this._innerHTML = '';
     this.open = false;
     this._listeners = {};
+  }
+  get className() { return Array.from(this.classList.set).join(' '); }
+  set className(v) {
+    this.classList.set.clear();
+    String(v || '').split(/\s+/).forEach(c => c && this.classList.add(c));
   }
   appendChild(c) { this.children.push(c); return c; }
   append(...cs) { cs.forEach(c => this.children.push(c)); }
@@ -168,14 +172,17 @@ if (which === 'Max') {
   if (nameInput.value !== 'max-80-98.json' || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked max-80-98.json filename, got "${nameInput.value}"`);
   }
-  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '19 not in synth') {
-    throw new Error(`Expected "19 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  if (synthStrip.className.includes('differs') || synthStripText.textContent !== 'Fetch ← Synth or Open…') {
+    throw new Error(`Expected fresh calm strip "Fetch ← Synth or Open…", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  }
+  if (!byId.get('btn-send-bank').disabled || byId.get('btn-send-bank').classList.contains('needs-sync')) {
+    throw new Error('Expected Store → Synth calm & disabled on fresh virgin group');
   }
   const slot0Dots = byId.get('bank-slot-list').children[0].children[2].children[1];
   const compDot = slot0Dots.children[0].children[0];
   const synthDot = slot0Dots.children[1].children[0];
-  if (!compDot.classList.contains('disk-unsaved') || !synthDot.classList.contains('needs-action')) {
-    throw new Error('Expected MAX slot 80 disk-unsaved + needs-action');
+  if (!compDot.classList.contains('virgin') || !synthDot.classList.contains('virgin')) {
+    throw new Error(`Expected MAX slot 80 virgin + virgin on fresh boot, got "${compDot.className}" / "${synthDot.className}"`);
   }
   const slot1Row = byId.get('bank-slot-list').children[1];
   if (!slot1Row.className.includes('disposable')) {
@@ -195,6 +202,12 @@ if (which === 'Max') {
   }
   if (!slot0DotsAfterRand.children[0].children[0].classList.contains('disk-unsaved') || !slot0DotsAfterRand.children[1].children[0].classList.contains('needs-action')) {
     throw new Error('Expected MAX slot 80 left dot green+black (in Group, unsaved to disk) and right dot red after Randomize');
+  }
+  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '1 not in synth') {
+    throw new Error(`Expected "1 not in synth" after Randomize wakes slot 80, got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  }
+  if (byId.get('btn-send-bank').disabled || !byId.get('btn-send-bank').classList.contains('needs-sync')) {
+    throw new Error('Expected Store → Synth enabled & lit once 1 slot is live');
   }
   if (!byId.get('origin-dirty').classList.contains('hidden')) {
     throw new Error('Expected Scratch to be clean (committed into Group slot) after Randomize on /saw');
@@ -216,14 +229,14 @@ if (which === 'Matrix1000') {
   if (!nameInput.value.endsWith('.json') || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked .json filename, got "${nameInput.value}"`);
   }
-  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '20 not in synth') {
-    throw new Error(`Expected "20 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  if (synthStrip.className.includes('differs') || synthStripText.textContent !== 'Fetch ← Synth or Open…') {
+    throw new Error(`Expected fresh calm strip "Fetch ← Synth or Open…", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
   }
   const slot0Dots = byId.get('bank-slot-list').children[0].children[2].children[1];
   const compDot = slot0Dots.children[0].children[0];
   const synthDot = slot0Dots.children[1].children[0];
-  if (!compDot.classList.contains('disk-unsaved') || !synthDot.classList.contains('needs-action')) {
-    throw new Error('Expected M1000 slot 0 disk-unsaved + needs-action');
+  if (!compDot.classList.contains('virgin') || !synthDot.classList.contains('virgin')) {
+    throw new Error(`Expected M1000 slot 0 virgin + virgin on fresh boot, got "${compDot.className}" / "${synthDot.className}"`);
   }
   print(`  Matrix1000 details: modRows=${modRows}, ramOpts=${ramOpts}, doc="${nameInput.value}", strip="${synthStripText.textContent}"`);
 }

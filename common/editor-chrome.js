@@ -505,9 +505,11 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
             <button type="button" id="btn-resend-params" class="badge-menu-item" role="menuitem" title="Re-send the scratch patch as individual live parameter messages (same as Option/Alt-clicking Resend)">Resend as Individual Params</button>`
     : '';
 
-  const fetchBankTitle = supportsRanges
-    ? `Fetch the selected ${synthName} slot range into this patch group`
-    : `Fetch slots from ${synthName} into this patch group`;
+  const fetchBankTitle =
+    (supportsRanges
+      ? `Fetch the selected ${synthName} slot range into this patch group`
+      : `Fetch slots from ${synthName} into this patch group`) +
+    ' · Option/Alt-click to fetch only the selected slot';
   const storeBankTitle =
     (supportsRanges
       ? `Store all slots in this patch group to the selected ${synthName} slot range`
@@ -991,10 +993,20 @@ function bindPopoverMenus(rootEl) {
   });
 }
 
+function ensureFavicon(href = '../favicon.ico') {
+  if (typeof document === 'undefined' || !document.head) return;
+  if (document.querySelector?.('link[rel~="icon"]')) return;
+  const link = document.createElement('link');
+  link.rel = 'icon';
+  link.href = href;
+  document.head.appendChild(link);
+}
+
 export function mountEditorChrome(driver, rootEl = document.getElementById('editor-root')) {
   if (!rootEl) {
     throw new Error('mountEditorChrome: missing #editor-root container');
   }
+  ensureFavicon();
   rootEl.innerHTML = renderEditorChromeHtml(driver);
   bindPopoverMenus(rootEl);
   return rootEl;
@@ -1004,6 +1016,7 @@ export function mountMultiModeChrome(config, rootEl = document.getElementById('e
   if (!rootEl) {
     throw new Error('mountMultiModeChrome: missing #editor-root container');
   }
+  ensureFavicon();
   rootEl.innerHTML = renderMultiModeChromeHtml(config);
   bindPopoverMenus(rootEl);
   return rootEl;

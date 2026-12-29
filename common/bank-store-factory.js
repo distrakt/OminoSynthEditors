@@ -117,7 +117,6 @@ const OPTIONAL_FUNCTION_KEYS = [
   'normalizeOrigin',
   'isValidRawPatch',
   'isEmptySlotPatch',
-  'prepareEmptySysExPatch',
   'decodeMultiSysEx',
   'extractDecodedPatch',
   'formatImportedPatchName',
@@ -265,7 +264,6 @@ export function createBankStore(config) {
     normalizeOrigin = null,
     isValidRawPatch = null,
     isEmptySlotPatch = null,
-    prepareEmptySysExPatch = null,
     decodeMultiSysEx: customDecodeMultiSysEx = null,
     extractDecodedPatch = (d) => d?.patch ?? null,
     formatImportedPatchName = null,
@@ -358,6 +356,7 @@ export function createBankStore(config) {
       updated: now,
       patch,
       empty: false,
+      virgin: true,
       synced: false,
       diskSynced: false,
     };
@@ -425,6 +424,7 @@ export function createBankStore(config) {
           if (legacyEmpty) {
             const blank = createEmptySlot(null);
             blank.notes = typeof src.notes === 'string' ? src.notes.slice(0, 200) : '';
+            blank.virgin = Boolean(src.virgin);
             blank.synced = Boolean(src.synced);
             blank.diskSynced = Boolean(src.diskSynced);
             base.slots[i] = blank;
@@ -441,6 +441,7 @@ export function createBankStore(config) {
               updated: typeof src.updated === 'string' ? src.updated : '',
               patch: cloned,
               empty: false,
+              virgin: Boolean(src.virgin),
               synced: Boolean(src.synced),
               diskSynced: Boolean(src.diskSynced),
             };
@@ -478,9 +479,16 @@ export function createBankStore(config) {
     return msg;
   }
 
+  function getWorkbenchStorage() {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+    if (typeof localStorage !== 'undefined') return localStorage;
+    return null;
+  }
+
   function loadWorkingBank() {
     try {
-      const raw = localStorage.getItem(workingBankKey);
+      const store = getWorkbenchStorage();
+      const raw = store?.getItem(workingBankKey);
       if (!raw) return createEmptyBank();
       const parsed = JSON.parse(raw);
       if (
@@ -502,7 +510,9 @@ export function createBankStore(config) {
   function saveWorkingBank(bank) {
     bank.updated = new Date().toISOString();
     try {
-      localStorage.setItem(workingBankKey, JSON.stringify(bank));
+      const store = getWorkbenchStorage();
+      if (!store) return false;
+      store.setItem(workingBankKey, JSON.stringify(bank));
       return true;
     } catch {
       return false;
@@ -531,7 +541,8 @@ export function createBankStore(config) {
 
   function loadScratchState() {
     try {
-      const raw = localStorage.getItem(scratchStateKey);
+      const store = getWorkbenchStorage();
+      const raw = store?.getItem(scratchStateKey);
       if (!raw) return null;
       const obj = JSON.parse(raw);
       const norm = normalizeScratch(obj);
@@ -548,7 +559,7 @@ export function createBankStore(config) {
 
   function saveScratchState(payload) {
     try {
-      localStorage.setItem(scratchStateKey, JSON.stringify(payload));
+      getWorkbenchStorage()?.setItem(scratchStateKey, JSON.stringify(payload));
     } catch {
       // Ignore storage errors
     }
@@ -598,7 +609,11 @@ export function createBankStore(config) {
     if (!Array.isArray(parsed.slots)) {
       throw new Error(jsonSlotsError);
     }
-    return normalizeBank(parsed);
+    const bank = normalizeBank(parsed);
+    for (const s of bank.slots) {
+      if (s) s.virgin = false;
+    }
+    return bank;
   }
 
   function encodeBankSysEx(bank, extraArg) {
@@ -636,6 +651,7 @@ export function createBankStore(config) {
       updated: now,
       patch: patchObj,
       empty: false,
+      virgin: false,
       synced: false,
       diskSynced: false,
     };

@@ -23,6 +23,79 @@ export function suggestGroupFilename(prefix, bank, rangeInfo, sanitizeFilename) 
   return `${sanitizeFilename(base)}.json`;
 }
 
+/**
+ * Index-Card Workbench State Derivation (pure, zero-DOM).
+ * Every slot is either:
+ *   - virgin (no provenance yet — freshly minted placeholder in a new session)
+ *   - live   (has provenance: fetched from synth, opened/saved on disk, or edited/filled)
+ */
+export function deriveSlotView(entry, { isActiveDirty = false, linkedFile = false } = {}) {
+  const virgin = Boolean(entry.virgin);
+  const left = isActiveDirty
+    ? 'needs-action'
+    : virgin
+      ? 'virgin'
+      : entry.diskSynced && linkedFile
+        ? 'synced'
+        : 'disk-unsaved';
+  const right = isActiveDirty
+    ? 'needs-action'
+    : virgin
+      ? 'virgin'
+      : entry.synced
+        ? 'synced'
+        : 'needs-action';
+  return { left, right, virgin };
+}
+
+/**
+ * Single source of truth for whether a Group has changes at risk of being lost
+ * if the user leaves or closes the tab:
+ *   - Linked to a .json file: any fileDirty edit counts (even if synced to synth).
+ *   - Unlinked (Fetch / New): only volatile while live slots are unsynced on synth.
+ */
+export function hasUnsavedGroupWork({ fileLinked = false, fileDirty = false, unsyncedSlots = 0 } = {}) {
+  return Boolean(fileDirty) && (Boolean(fileLinked) || Number(unsyncedSlots) > 0);
+}
+
+export function summarizeWorkbench(
+  entries,
+  { fileLinked = false, fileDirty = false, scratchDirty = false, activeKey = null } = {}
+) {
+  let populated = 0;
+  let live = 0;
+  let liveUnsynced = 0;
+  let virgin = 0;
+  for (const e of entries) {
+    if (!e.disposable) populated++;
+    const isActiveDirty = Boolean(scratchDirty) && activeKey !== null && e.key === activeKey;
+    if (isActiveDirty) {
+      live++;
+      liveUnsynced++;
+    } else if (e.virgin) {
+      virgin++;
+    } else {
+      live++;
+      if (!e.synced) liveUnsynced++;
+    }
+  }
+  const canStoreGroup = live > 0;
+  const storeNeedsSync = liveUnsynced > 0;
+  const hasUnsavedWork =
+    Boolean(scratchDirty) ||
+    hasUnsavedGroupWork({ fileLinked, fileDirty, unsyncedSlots: liveUnsynced });
+  return {
+    total: entries.length,
+    populated,
+    live,
+    liveUnsynced,
+    virgin,
+    canStoreGroup,
+    storeNeedsSync,
+    hasUnsavedWork,
+  };
+}
+
 export function createGroupSidebar(config) {
   const {
     synthName,
@@ -47,6 +120,21 @@ export function createGroupSidebar(config) {
   } = config;
 
   let transferSlotKey = null;
+  let altHeld = false;
+  let lastActiveCode = null;
+
+  function syncAltButtons() {
+    if (elements.btnSendBank && !state.bankTransferActive) {
+      const activeForce = altHeld && !elements.btnSendBank.disabled;
+      elements.btnSendBank.textContent = activeForce ? 'Store Now →' : 'Store → Synth';
+      elements.btnSendBank.classList.toggle('force-store', activeForce);
+    }
+    if (elements.btnFetchBank && !state.bankTransferActive) {
+      const activeSingle = altHeld && !elements.btnFetchBank.disabled && Boolean(lastActiveCode);
+      elements.btnFetchBank.textContent = activeSingle ? `Fetch ← ${lastActiveCode}` : 'Fetch ← Synth';
+      elements.btnFetchBank.classList.toggle('btn-fetch-single', activeSingle);
+    }
+  }
 
   function beginInlineRename(entry, nameSpan) {
     if (state.bankTransferActive) return;
@@ -90,56 +178,70 @@ export function createGroupSidebar(config) {
 
     const entries = getSlotEntries(bank);
     const rangeInfo = getRangeInfo(bank);
-    let populated = 0;
-    let unsynced = 0;
-    for (const e of entries) {
-      if (!e.disposable) populated++;
-      if (!e.synced) unsynced++;
-    }
+    const activeKey = getActiveSlotKey(bank);
+    const summary = summarizeWorkbench(entries, {
+      fileLinked: Boolean(state.activeFileName),
+      fileDirty: Boolean(state.fileDirty),
+      scratchDirty: Boolean(state.scratchDirty),
+      activeKey,
+    });
 
     if (elements.ramGroupSelect && bank.groupId !== undefined) {
       elements.ramGroupSelect.value = String(bank.groupId);
     }
     if (elements.bankSlotCount) {
-      elements.bankSlotCount.textContent = `${populated} / ${entries.length}`;
+      elements.bankSlotCount.textContent = `${summary.populated} / ${summary.total}`;
     }
     onUpdateFileStatus?.();
-    if (elements.btnPasteSlot) {
-      elements.btnPasteSlot.disabled = !state.copiedSlot;
-    }
     if (elements.btnSendBank) {
-      elements.btnSendBank.classList.toggle('needs-sync', unsynced > 0);
+      if (!state.bankTransferActive) {
+        elements.btnSendBank.disabled = !summary.canStoreGroup;
+        if (!summary.canStoreGroup) {
+          elements.btnSendBank.classList.remove('force-store');
+          elements.btnSendBank.textContent = 'Store → Synth';
+        }
+      }
+      elements.btnSendBank.classList.toggle('needs-sync', summary.storeNeedsSync);
     }
 
     // Permanent 1-line Synth sync status strip (zero layout jump)
     if (elements.bankSynthStrip && elements.bankSynthStripText) {
       const shortLbl = rangeInfo?.shortLabel || '';
       const baseClass =
-        unsynced > 0
+        summary.liveUnsynced > 0
           ? 'bank-synth-strip differs'
-          : entries.length > 0
+          : summary.live > 0
             ? 'bank-synth-strip synced'
             : 'bank-synth-strip';
       elements.bankSynthStrip.className = state.bankTransferActive ? `${baseClass} transferring` : baseClass;
-      if (unsynced > 0) {
+      if (summary.liveUnsynced > 0) {
         elements.bankSynthStripText.textContent =
-          unsynced < entries.length
-            ? `${unsynced} of ${entries.length} not in synth`
-            : `${unsynced} not in synth`;
-        elements.bankSynthStrip.title = `${unsynced} Group slot(s) out of sync with ${synthName} slots ${shortLbl}`.trim();
-      } else if (entries.length > 0) {
-        elements.bankSynthStripText.textContent = shortLbl ? `✓ Synth ${shortLbl} synced` : '✓ Synth synced';
-        elements.bankSynthStrip.title = `All ${entries.length} slots match ${synthName} slots ${shortLbl}`.trim();
+          summary.liveUnsynced < summary.live
+            ? `${summary.liveUnsynced} of ${summary.live} not in synth`
+            : `${summary.liveUnsynced} not in synth`;
+        elements.bankSynthStrip.title = `${summary.liveUnsynced} live Group slot(s) out of sync with ${synthName} slots ${shortLbl}`.trim();
+      } else if (summary.live > 0) {
+        elements.bankSynthStripText.textContent =
+          summary.virgin > 0
+            ? `✓ ${summary.live} slot${summary.live === 1 ? '' : 's'} synced`
+            : shortLbl
+              ? `✓ Synth ${shortLbl} synced`
+              : '✓ Synth synced';
+        elements.bankSynthStrip.title =
+          summary.virgin > 0
+            ? `${summary.live} live slot(s) synced to ${synthName} (${summary.virgin} untouched)`
+            : `All ${summary.total} slots match ${synthName} slots ${shortLbl}`.trim();
       } else {
-        elements.bankSynthStripText.textContent = shortLbl ? `Empty group (${shortLbl})` : 'Empty group';
-        elements.bankSynthStrip.title = 'No slots in this group';
+        elements.bankSynthStripText.textContent = 'Fetch ← Synth or Open…';
+        elements.bankSynthStrip.title = 'Fresh group — click Fetch ← Synth, Open a file, or edit a slot';
       }
     }
 
     onPopulateBrowserDest?.(entries);
 
-    const activeKey = getActiveSlotKey(bank);
     const activeEntry = activeKey !== null ? entries.find((e) => e.key === activeKey) || null : null;
+    lastActiveCode = activeEntry ? activeEntry.code : null;
+    syncAltButtons();
     const activeIsSilent = Boolean(activeEntry && activeEntry.nameText.trim().toLowerCase() === '/silent');
     if (elements.btnClearSlot) {
       elements.btnClearSlot.disabled = Boolean(state.bankTransferActive) || !activeEntry || activeIsSilent;
@@ -155,10 +257,16 @@ export function createGroupSidebar(config) {
         Boolean(state.bankTransferActive) && transferSlotKey !== null && entry.key === transferSlotKey;
       const code = entry.code;
 
+      const view = deriveSlotView(entry, {
+        isActiveDirty,
+        linkedFile: Boolean(state.activeFileName),
+      });
+
       const rowNotes = [];
       if (isActiveDirty) rowNotes.push('Unsaved Scratch edits');
+      else if (view.virgin) rowNotes.push('Untouched slot (skipped by Store → Synth)');
       else if (!entry.diskSynced) rowNotes.push('Not saved to disk file');
-      if (!entry.synced) rowNotes.push(`Not stored in ${synthName} slot`);
+      if (!view.virgin && !entry.synced) rowNotes.push(`Not stored in ${synthName} slot`);
 
       const row = document.createElement('div');
       row.className = `bank-slot-row${isActive ? ' active' : ''}${entry.disposable ? ' disposable' : ''}${isTransferringRow ? ' transfer-active' : ''}`;
@@ -198,24 +306,24 @@ export function createGroupSidebar(config) {
       compBtn.type = 'button';
       compBtn.className = 'slot-dot-btn';
       const compDot = document.createElement('span');
-      compDot.className = 'slot-dot';
-      if (isActiveDirty) {
-        compDot.classList.add('needs-action');
+      compDot.className = `slot-dot ${view.left}`;
+      if (view.left === 'needs-action') {
         compBtn.classList.add('actionable');
         compBtn.title = `Unsaved Scratch edits — click to save into Group slot ${code} (${synthName} slot unchanged)`;
         compBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           onSaveScratchToSlot(entry.key);
         });
-      } else if (entry.diskSynced && state.activeFileName) {
-        compDot.classList.add('synced');
+      } else if (view.left === 'virgin') {
+        compBtn.title = `Untouched placeholder in slot ${code} (not yet edited, fetched, or opened)`;
+        compBtn.addEventListener('click', (e) => e.stopPropagation());
+      } else if (view.left === 'synced') {
         compBtn.title = `Saved in group file (${state.activeFileName})`;
         compBtn.addEventListener('click', (e) => e.stopPropagation());
       } else {
-        compDot.classList.add('disk-unsaved');
         compBtn.title = state.activeFileName
           ? `In Group slot ${code}, not yet saved to ${state.activeFileName} — click red dot or use file menu to Save`
-          : `In Group slot ${code}, not yet saved to disk — click red dot or use file menu to Save`;
+          : `In Group slot ${code}, not yet saved to disk — click dot or use file menu to Save`;
         compBtn.addEventListener('click', (e) => e.stopPropagation());
       }
       compBtn.appendChild(compDot);
@@ -225,21 +333,25 @@ export function createGroupSidebar(config) {
       synthBtn.type = 'button';
       synthBtn.className = 'slot-dot-btn';
       const synthDot = document.createElement('span');
-      synthDot.className = 'slot-dot';
+      synthDot.className = `slot-dot ${view.right}`;
       if (isActiveDirty) {
-        synthDot.classList.add('needs-action');
         synthBtn.classList.add('actionable');
         synthBtn.title = `Unsaved Scratch edits — click to save & store to ${synthName} slot ${code}`;
         synthBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           onStoreSlotToSynth(entry.key);
         });
-      } else if (entry.synced) {
-        synthDot.classList.add('synced');
+      } else if (view.right === 'synced') {
         synthBtn.title = `Matches ${synthName} slot ${code}`;
         synthBtn.addEventListener('click', (e) => e.stopPropagation());
+      } else if (view.right === 'virgin') {
+        synthBtn.classList.add('actionable');
+        synthBtn.title = `Untouched slot ${code} (skipped by Store → Synth) — click to store ${entry.nameText} to ${synthName}`;
+        synthBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onStoreSlotToSynth(entry.key);
+        });
       } else {
-        synthDot.classList.add('needs-action');
         synthBtn.classList.add('actionable');
         synthBtn.title = `Not stored in ${synthName} slot ${code} — click to store`;
         synthBtn.addEventListener('click', (e) => {
@@ -314,14 +426,21 @@ export function createGroupSidebar(config) {
         elements.btnSendBank.disabled = active;
         if (active) elements.btnSendBank.classList.remove('force-store');
       }
-      if (elements.btnFetchBank) elements.btnFetchBank.textContent = active ? 'Cancel' : 'Fetch ← Synth';
+      if (elements.btnFetchBank) {
+        elements.btnFetchBank.textContent = active ? 'Cancel' : 'Fetch ← Synth';
+        if (active) elements.btnFetchBank.classList.remove('btn-fetch-single');
+      }
     } else {
       if (elements.btnSendBank) {
         elements.btnSendBank.textContent = active ? 'Cancel' : 'Store → Synth';
         if (active) elements.btnSendBank.classList.remove('force-store');
       }
-      if (elements.btnFetchBank) elements.btnFetchBank.disabled = active;
+      if (elements.btnFetchBank) {
+        elements.btnFetchBank.disabled = active;
+        if (active) elements.btnFetchBank.classList.remove('btn-fetch-single');
+      }
     }
+    if (!active) syncAltButtons();
   }
 
   function bind() {
@@ -355,16 +474,15 @@ export function createGroupSidebar(config) {
       });
     }
 
-    if (elements.btnSendBank) {
-      const updateForceState = (altDown) => {
-        if (!state.bankTransferActive) {
-          elements.btnSendBank.textContent = altDown ? 'Store Now →' : 'Store → Synth';
-          elements.btnSendBank.classList.toggle('force-store', altDown);
-        }
+    if (elements.btnSendBank || elements.btnFetchBank) {
+      const setAlt = (down) => {
+        if (altHeld === down) return;
+        altHeld = down;
+        syncAltButtons();
       };
-      window.addEventListener('keydown', (e) => { if (e.key === 'Alt') updateForceState(true); });
-      window.addEventListener('keyup', (e) => { if (e.key === 'Alt') updateForceState(false); });
-      window.addEventListener('blur', () => updateForceState(false));
+      window.addEventListener('keydown', (e) => { if (e.key === 'Alt') setAlt(true); });
+      window.addEventListener('keyup', (e) => { if (e.key === 'Alt') setAlt(false); });
+      window.addEventListener('blur', () => setAlt(false));
     }
   }
 

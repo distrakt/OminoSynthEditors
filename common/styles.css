@@ -1234,18 +1234,6 @@ html, body {
   transform: translate(-50%, -50%);
 }
 
-.bank-file-pill {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bank-file-pill.linked { color: var(--text-primary); }
-.bank-file-pill.dirty { color: #ff9a8e; }
-
 .bank-synth-strip {
   flex-shrink: 0;
   position: relative;
@@ -1389,6 +1377,17 @@ html, body {
   background: linear-gradient(180deg, #f22836 0%, #b31220 100%);
   border-color: #ff858d;
   box-shadow: 0 0 12px rgba(255, 56, 70, 0.7);
+}
+
+.btn-fetch-single {
+  background: linear-gradient(180deg, rgba(64, 158, 224, 0.32) 0%, rgba(36, 98, 156, 0.38) 100%);
+  border-color: rgba(110, 194, 255, 0.72);
+  color: #e6f4ff;
+}
+
+.btn-fetch-single:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(78, 174, 240, 0.42) 0%, rgba(44, 114, 178, 0.48) 100%);
+  border-color: rgba(145, 212, 255, 0.9);
 }
 
 .bank-progress {
@@ -1626,6 +1625,11 @@ html, body {
 .slot-dot.needs-action {
   background: #e8453c;
   box-shadow: 0 0 6px rgba(232, 69, 60, 0.65);
+}
+
+.slot-dot.virgin {
+  background: #4e5668;
+  box-shadow: none;
 }
 
 .dialog-check-row {
@@ -3676,8 +3680,8 @@ input[type="range"].max-slider.has-thumb-glyph::-moz-range-thumb:active {
 }
 
 .selftest-progress-wrap.is-done .selftest-led {
-  background: var(--led-green);
-  box-shadow: 0 0 8px rgba(56, 211, 159, 0.7);
+  background: var(--sci-green);
+  box-shadow: 0 0 8px rgba(47, 214, 123, 0.7);
   animation: none;
 }
 
@@ -3703,7 +3707,7 @@ input[type="range"].max-slider.has-thumb-glyph::-moz-range-thumb:active {
 }
 
 .selftest-progress-wrap.is-done .selftest-status-text {
-  color: var(--led-green);
+  color: var(--sci-green);
   animation: none;
 }
 
@@ -3737,8 +3741,8 @@ input[type="range"].max-slider.has-thumb-glyph::-moz-range-thumb:active {
 }
 
 .selftest-progress-wrap.is-done .selftest-progress-bar {
-  background: linear-gradient(90deg, #22a07a 0%, var(--led-green) 100%);
-  box-shadow: 0 0 10px rgba(56, 211, 159, 0.45);
+  background: linear-gradient(90deg, #22a07a 0%, var(--sci-green) 100%);
+  box-shadow: 0 0 10px rgba(47, 214, 123, 0.45);
 }
 
 .selftest-progress-wrap.is-error .selftest-progress-bar {

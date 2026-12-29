@@ -16,7 +16,6 @@ export function createArchiveBrowser({
   getSlotEntries,
   getDefaultDestValue,
   getDestLabel,
-  onBeforeOpenBrowser = null,
   supportsFileSystemAccess,
   pickOpenBankFile,
   serializeBankJson,
@@ -26,7 +25,6 @@ export function createArchiveBrowser({
   guardUnsavedScratch,
   confirmReplaceGroup = null,
   onLoadWholeGroup,
-  onAuditionSlot = null,
   onAuditionStart = null,
   onAuditionStop = null,
   onPullSlot,
@@ -116,8 +114,6 @@ export function createArchiveBrowser({
         btnAudition.addEventListener('keyup', (e) => {
           if (e.key === ' ' || e.key === 'Enter') stop();
         });
-      } else if (onAuditionSlot) {
-        btnAudition.addEventListener('click', () => onAuditionSlot(entry));
       }
 
       const btnPull = document.createElement('button');
@@ -138,7 +134,6 @@ export function createArchiveBrowser({
   }
 
   function openBrowser() {
-    onBeforeOpenBrowser?.();
     elements.browserDestSlot.value = String(getDefaultDestValue());
     if (!selectedBankId || !sessionRefBanks.some((b) => b.id === selectedBankId)) {
       selectedBankId = sessionRefBanks[0]?.id || null;

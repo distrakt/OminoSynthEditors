@@ -11,12 +11,19 @@ import {
   noteSequence,
   pickTestSlots,
   planBatches,
+  testValues,
 } from '../common/hardware-selftest.js';
 import { PARAMETERS as MAX_PARAMS } from '../Max/max-midi.js';
 import { PARAMETERS as M1000_PARAMS } from '../Matrix1000/matrix1000-midi.js';
 import { PARAMETERS as PRO800_PARAMS } from '../Pro800/pro800-midi.js';
 import { PARAMETERS as BLOFELD_PARAMS } from '../Blofeld/blofeld-midi.js';
 import { PARAMETERS as JP8000_PARAMS } from '../JP8000/jp8000-midi.js';
+import { createStorySuite } from './story-harness.mjs';
+
+const stories = createStorySuite(
+  'Hardware Self-Test',
+  typeof arguments !== 'undefined' ? arguments : []
+);
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);
@@ -69,9 +76,20 @@ function assert(cond, msg) {
 
   // Result classification
   assert(classifyResult({ wrote: 64, read: 64, before: 0, min: 0, max: 127 }) === 'PASS', 'exact match is PASS');
-  assert(classifyResult({ wrote: 64, read: 0, before: 0, min: 0, max: 127 }) === 'IGNORED', 'unchanged is IGNORED');
+  assert(classifyResult({ wrote: 64, read: 0, before: 0, min: 0, max: 127 }) === 'LOST', 'unchanged is LOST');
   assert(classifyResult({ wrote: 64, read: 63, before: 0, min: 0, max: 127 }) === 'QUANT', 'within 3% is QUANT');
   assert(classifyResult({ wrote: 64, read: 12, before: 0, min: 0, max: 127 }) === 'FAIL', 'far off is FAIL');
+
+  // 4-point checkerboard testValues across unsigned, non-power-of-two, tiny, and signed ranges
+  assert(testValues({ min: 0, max: 63 }).join(',') === '0,21,42,63', `0..63 got ${testValues({ min: 0, max: 63 })}`);
+  assert(testValues({ min: 0, max: 127 }).join(',') === '0,42,85,127', `0..127 got ${testValues({ min: 0, max: 127 })}`);
+  assert(testValues({ min: 0, max: 32 }).join(',') === '0,10,21,32', `0..32 got ${testValues({ min: 0, max: 32 })}`);
+  assert(testValues({ min: 0, max: 20 }).join(',') === '0,5,10,20', `0..20 got ${testValues({ min: 0, max: 20 })}`);
+  assert(testValues({ min: 1, max: 20 }).join(',') === '1,5,10,20', `1..20 got ${testValues({ min: 1, max: 20 })}`);
+  assert(testValues({ min: 0, max: 3 }).join(',') === '0,1,2,3', `0..3 got ${testValues({ min: 0, max: 3 })}`);
+  assert(testValues({ min: 0, max: 1 }).join(',') === '0,1', `0..1 got ${testValues({ min: 0, max: 1 })}`);
+  assert(testValues({ min: -63, max: 63 }).join(',') === '-63,-21,42,63', `-63..63 got ${testValues({ min: -63, max: 63 })}`);
+  assert(testValues({ min: -31, max: 31 }).join(',') === '-31,-21,10,31', `-31..31 got ${testValues({ min: -31, max: 31 })}`);
 
   // Batch planning: distinct groups batch together, conditional/customUi stay solo
   const units = [
@@ -221,6 +239,7 @@ function makeSimSynth(faults = {}) {
           if (p && (faults.ignoreKey === p.key || faults.ignoreKeys?.includes(p.key))) continue;
           if (p && faults.quantKey === p.key) v = v & ~1; // rounds odd to even
           if (p && faults.badWriteKey === p.key) v = (v + 33) & 0x7f; // wrong value -> FAIL
+          if (faults.wrapMaxKey === 'packedLo' && b === 8 && (v & 0x07) === 7) v = v & ~0x07; // top value wraps to 0 (before) -> FAIL, not LOST
           hwScratch.bytes[b] = v;
           if (p && faults.crossKey === p.key) {
             hwScratch.bytes[6] = (hwScratch.bytes[6] + 17) & 0x7f; // firmware coupling -> COUPLED
@@ -332,57 +351,76 @@ function makeSimSynth(faults = {}) {
   );
 }
 
-// ==================== 4. FAULTY SYNTH (QUANT + ONE-LINE IGNORED + COUPLED + FAIL) ====================
-{
-  const sim = makeSimSynth({
-    quantKey: 'cutoff',
-    ignoreKeys: ['envAtk', 'envRel', 'res'],
-    crossKey: 'oscPitch',
-    badWriteKey: 'oscWave',
-  });
-  const runner = createSelfTestRunner(sim.env);
-  let sawFailFlagMidRun = false;
-  const res = await runner.run(
-    { roundTrip: true, wholePatch: false, audible: false },
-    {
-      onProgress: ({ fraction, hasFailure }) => {
-        if (fraction < 1 && hasFailure) sawFailFlagMidRun = true;
-      },
-    }
-  );
-  assert(!res.aborted && !res.fatal, 'Faulty run should complete without fatal abort');
-  assert(sawFailFlagMidRun, 'onProgress should flip hasFailure=true mid-run right after first failure');
-  assert(res.text.includes('QUANT 1'), `Expected QUANT 1:\n${res.text}`);
-  assert(res.text.includes('COUPLED 1'), `Expected COUPLED 1:\n${res.text}`);
-  assert(res.text.includes('IGNORED 3'), `Expected IGNORED 3:\n${res.text}`);
-  const ignoredLines = res.text.split('\n').filter((l) => l.trim().startsWith('IGNORED '));
-  assert(ignoredLines.length === 1, `Expected IGNORED to fit on 1 line, got ${ignoredLines.length}:\n${res.text}`);
-  assert(res.text.includes('FAIL 1'), `Expected FAIL 1 (badWriteKey only, COUPLED not counted as FAIL):\n${res.text}`);
-  assert(res.text.includes('also changed: #6 LFO Rate'), `Expected coupling attribution:\n${res.text}`);
-  assert(res.failures === 1, `Expected 1 total failure, got ${res.failures}:\n${res.text}`);
-}
+// ==================== 4. FAULTY SYNTH (QUANT + ONE-LINE LOST + COUPLED + FAIL) ====================
+stories.story(
+  'Live rolling report, LOST wording, and partial-range wraps promoted to FAIL',
+  'When a synth hangs mid-test you need the report updating live (and copyable immediately) instead of staying blank until the end. "LOST" clearly signals the synth dropped every write, whereas a parameter that accepts mid-range values and wraps at max (e.g. 32 → 0) is a real bit-width bug and must FAIL loudly.',
+  async () => {
+    const sim = makeSimSynth({
+      quantKey: 'cutoff',
+      ignoreKeys: ['envAtk', 'envRel', 'res'],
+      crossKey: 'oscPitch',
+      badWriteKey: 'oscWave',
+      wrapMaxKey: 'packedLo',
+    });
+    const runner = createSelfTestRunner(sim.env);
+    let sawFailFlagMidRun = false;
+    let maxFrac = 0;
+    let sawLiveCounts = false;
+    const res = await runner.run(
+      { roundTrip: true, wholePatch: false, audible: false },
+      {
+        onProgress: ({ fraction, hasFailure }) => {
+          assert(fraction >= maxFrac, `Progress must be monotonic: ${fraction} < ${maxFrac}`);
+          maxFrac = fraction;
+          if (fraction < 1 && hasFailure) sawFailFlagMidRun = true;
+        },
+        onReport: (text) => {
+          if (text.includes('running… (pass ')) sawLiveCounts = true;
+        },
+      }
+    );
+    assert(!res.aborted && !res.fatal, 'Faulty run should complete without fatal abort');
+    assert(sawFailFlagMidRun, 'onProgress should flip hasFailure=true mid-run right after first failure');
+    assert(sawLiveCounts, 'onReport should stream live rolling pass/result counts mid-section');
+    assert(res.text.includes('QUANT 1'), `Expected QUANT 1:\n${res.text}`);
+    assert(res.text.includes('COUPLED 1'), `Expected COUPLED 1:\n${res.text}`);
+    assert(res.text.includes('LOST 3'), `Expected LOST 3:\n${res.text}`);
+    const lostLines = res.text.split('\n').filter((l) => l.trim().startsWith('LOST '));
+    assert(lostLines.length === 1, `Expected LOST to fit on 1 line, got ${lostLines.length}:\n${res.text}`);
+    assert(res.text.includes('FAIL 2'), `Expected FAIL 2 (badWriteKey + wrapMaxKey promoted from LOST):\n${res.text}`);
+    assert(res.text.includes('Packed Low') && res.text.includes('wrote 7  read 0'), `Expected wrapMaxKey detail line:\n${res.text}`);
+    assert(res.text.includes('also changed: #6 LFO Rate'), `Expected coupling attribution:\n${res.text}`);
+    assert(res.failures === 2, `Expected 2 total failures, got ${res.failures}:\n${res.text}`);
+  }
+);
 
 // ==================== 5. ABORT MID-RUN STILL RESTORES SLOTS ====================
-{
-  const sim = makeSimSynth();
-  const orig7 = sim.env.patch.clone(sim.hwSlots[7]);
-  const orig8 = sim.env.patch.clone(sim.hwSlots[8]);
-  const runner = createSelfTestRunner(sim.env);
-  let steps = 0;
-  const res = await runner.run(
-    { roundTrip: true, wholePatch: false, audible: false },
-    {
-      isAborted: () => ++steps > 6,
-    }
-  );
-  assert(res.aborted === true, 'Run should report aborted=true');
-  assert(res.text.includes('ABORTED by user.'), 'Report should mention abort');
-  assert(
-    Array.from(sim.hwSlots[7].bytes).join(',') === Array.from(orig7.bytes).join(',') &&
-      Array.from(sim.hwSlots[8].bytes).join(',') === Array.from(orig8.bytes).join(','),
-    'Aborted run must still restore both slots'
-  );
-}
+stories.story(
+  'Mid-run Abort flushes partial results and still restores hardware slots',
+  'Aborting a slow or stuck test should preserve the diagnostics collected so far (tagged [partial]) and still attempt to restore the user’s original hardware slots before exiting.',
+  async () => {
+    const sim = makeSimSynth();
+    const orig7 = sim.env.patch.clone(sim.hwSlots[7]);
+    const orig8 = sim.env.patch.clone(sim.hwSlots[8]);
+    const runner = createSelfTestRunner(sim.env);
+    let steps = 0;
+    const res = await runner.run(
+      { roundTrip: true, wholePatch: false, audible: false },
+      {
+        isAborted: () => ++steps > 18,
+      }
+    );
+    assert(res.aborted === true, 'Run should report aborted=true');
+    assert(res.text.includes('ABORTED by user.'), 'Report should mention abort');
+    assert(res.text.includes('[partial]'), `Aborted run mid-section should flush partial summary:\n${res.text}`);
+    assert(
+      Array.from(sim.hwSlots[7].bytes).join(',') === Array.from(orig7.bytes).join(',') &&
+        Array.from(sim.hwSlots[8].bytes).join(',') === Array.from(orig8.bytes).join(','),
+      'Aborted run must still restore both slots'
+    );
+  }
+);
 
 // ==================== 6. UNREADABLE BACKUP SLOT GUARD ====================
 {
@@ -407,4 +445,65 @@ function makeSimSynth(faults = {}) {
   assert(res.failures >= 1, 'Restore failure must count as a failure');
 }
 
-print('OK: hardware-selftest unit & simulated-synth verification passed (7 test groups).');
+// ==================== 8. KNOWN HARDWARE QUIRKS (XFAIL + XPASS + EXACT GUARD) ====================
+stories.story(
+  'Documented hardware quirks (KNOWN / XPASS)',
+  'Real vintage firmware (like Matrix-1000 v1.16) can have permanent packed-RAM bit-truncation bugs. Matching the exact documented corruption reports KNOWN (0 failures) so real regressions stand out, rejects unexpected wrong values as FAIL, and prints a calm XPASS note if fixed firmware ever passes.',
+  async () => {
+    // 8a. Exact quirk match in slot section becomes KNOWN (0 failures), while mismatch stays FAIL
+    const sim = makeSimSynth();
+    sim.hwSlots[7].bytes[8] = 3; // physically valid initial RAM value (< 7)
+    const origStore = sim.env.storeSlot;
+    sim.env.storeSlot = async (addr, patchObj) => {
+      const mutated = sim.env.patch.clone(patchObj);
+      if (mutated.bytes[0] >= 32) mutated.bytes[0] &= 0x1f;
+      if ((mutated.bytes[8] & 0x07) === 7) mutated.bytes[8] &= ~0x07;
+      return origStore(addr, mutated);
+    };
+    sim.env.knownQuirks = [
+      {
+        section: 'slot',
+        key: 'oscPitch',
+        matches: ({ wrote, read }) => wrote >= 32 && read === (wrote & 0x1f),
+        expected: ({ wrote }) => wrote >= 32,
+        reason: 'packed RAM drops bit 5',
+      },
+      { section: 'slot', key: /^packedLo$/, wrote: 7, read: 0, reason: 'packed RAM wraps 7 to 0' },
+    ];
+    const runner = createSelfTestRunner(sim.env);
+    const res = await runner.run({ roundTrip: true, wholePatch: false, audible: false });
+    assert(res.failures === 0, `Expected 0 failures when all diffs match knownQuirks:\n${res.text}`);
+    assert(res.knownCount === 2, `Expected knownCount=2, got ${res.knownCount}:\n${res.text}`);
+    assert(res.text.includes('KNOWN 2') && res.text.includes('(2 known hardware quirks)'), `Expected KNOWN summary:\n${res.text}`);
+    assert(res.text.includes('packed RAM drops bit 5'), `Expected quirk reason in report:\n${res.text}`);
+
+    // 8b. Wrong observed value (63 -> 12 instead of 31) must STILL FAIL (never blanket-suppressed)
+    const simWrong = makeSimSynth();
+    const origStoreW = simWrong.env.storeSlot;
+    simWrong.env.storeSlot = async (addr, patchObj) => {
+      const mutated = simWrong.env.patch.clone(patchObj);
+      if (mutated.bytes[0] === 63) mutated.bytes[0] = 12;
+      return origStoreW(addr, mutated);
+    };
+    simWrong.env.knownQuirks = [
+      { section: 'slot', key: 'oscPitch', wrote: 63, read: 31, reason: 'packed RAM drops bit 5' },
+    ];
+    const resWrong = await createSelfTestRunner(simWrong.env).run({ roundTrip: true, wholePatch: false, audible: false });
+    assert(resWrong.failures === 1, `Non-matching read value must still FAIL:\n${resWrong.text}`);
+
+    // 8c. Clean synth with a declared quirk emits a calm XPASS NOTE and 0 failures
+    const simClean = makeSimSynth();
+    simClean.env.knownQuirks = [
+      { section: 'slot', key: 'oscPitch', wrote: 63, read: 31, reason: 'packed RAM drops bit 5' },
+    ];
+    const resXpass = await createSelfTestRunner(simClean.env).run({ roundTrip: true, wholePatch: false, audible: false });
+    assert(resXpass.failures === 0 && resXpass.knownCount === 0, `XPASS should have 0 failures and 0 known:\n${resXpass.text}`);
+    assert(resXpass.text.includes('known quirk did not occur'), `Expected XPASS NOTE line:\n${resXpass.text}`);
+  }
+);
+
+await stories.run();
+
+if (!stories.showStories) {
+  print('OK: hardware-selftest unit & simulated-synth verification passed (8 test groups).');
+}

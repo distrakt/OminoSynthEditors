@@ -6,6 +6,15 @@ ROOT_DIR="$(cd "$TESTS_DIR/.." && pwd)"
 JSC="/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 cd "$ROOT_DIR"
 
+if [[ "${1:-}" == "--stories" ]]; then
+  for f in "$TESTS_DIR"/verify_*.mjs; do
+    if grep -q "story-harness.mjs" "$f"; then
+      "$JSC" -m "$f" -- --stories
+    fi
+  done
+  exit 0
+fi
+
 # 1. Hygiene checks: zero native browser confirm() calls, zero synth names in common/*.js
 if grep -rn "confirm(" "$ROOT_DIR" --include="*.js" --exclude-dir="tests" >/dev/null; then
   echo "FAIL: Found native browser confirm() call in JS:" >&2
@@ -30,6 +39,7 @@ echo "OK: Hygiene checks passed (no native confirm(), common/*.js synth-agnostic
 "$JSC" -m "$TESTS_DIR/verify_jp8000.mjs"
 "$JSC" -m "$TESTS_DIR/verify_fb01.mjs"
 "$JSC" -m "$TESTS_DIR/verify_bank_stores.mjs"
+"$JSC" -m "$TESTS_DIR/verify_workbench_flows.mjs"
 "$JSC" -m "$TESTS_DIR/verify_memory_map.mjs"
 "$JSC" -m "$TESTS_DIR/verify_hardware_selftest.mjs"
 "$JSC" -m "$TESTS_DIR/verify_canonical_params.mjs"

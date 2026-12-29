@@ -36,6 +36,7 @@ export const PROGRESS_NOTE_INTERVAL_MS = 2200;
 export const PROGRESS_NOTE_MS = 95;
 export const SLOT_BATCH_SIZE = 48;
 export const SLOT_RETEST_BUDGET = 24;
+export const MAX_PROBE_POINTS = 4;
 
 // 5 groups x 5 notes: staggered cutoff contours strictly in [0.30..0.96] (avoids the silent bottom 20%).
 export const AUDIBLE_CONTOURS = [
@@ -91,12 +92,42 @@ export function isLiveParam(p) {
   return Boolean(d && d[1] > d[0]);
 }
 
-/** Distinct [min, mid, max] test values for a param. */
+function fitPattern(pattern, limit) {
+  if (limit <= 1) return 0;
+  const bits = Math.floor(Math.log2(limit)) + 1;
+  const mask = bits >= 31 ? 0x7fffffff : (1 << bits) - 1;
+  let v = (pattern >>> 0) & mask;
+  while (v >= limit) v &= ~(1 << (31 - Math.clz32(v)));
+  return v;
+}
+
+/** Distinct checkerboard probe values: [min, evenBits, oddBits, max] (all values when span <= 3). */
 export function testValues(p) {
   const d = paramDomain(p);
   if (!d) return [];
-  const mid = Math.round((d[0] + d[1]) / 2);
-  return [...new Set([d[0], mid, d[1]])];
+  const [lo, hi] = d;
+  const span = hi - lo;
+  if (span <= 0) return [lo];
+  if (span <= 3) {
+    const out = [];
+    for (let v = lo; v <= hi; v++) out.push(v);
+    return out;
+  }
+  let a;
+  let b;
+  if (lo < 0 && hi > 0) {
+    a = -fitPattern(0x55555555, -lo);
+    b = fitPattern(0xaaaaaaaa, hi);
+  } else if (lo >= 0) {
+    a = fitPattern(0x55555555, hi);
+    b = fitPattern(0xaaaaaaaa, hi);
+    if (a <= lo) a = lo + fitPattern(0x55555555, span);
+    if (b <= lo) b = lo + fitPattern(0xaaaaaaaa, span);
+  } else {
+    a = lo + fitPattern(0x55555555, span);
+    b = lo + fitPattern(0xaaaaaaaa, span);
+  }
+  return [...new Set([lo, a, b, hi].filter((v) => v >= lo && v <= hi))].sort((x, y) => x - y);
 }
 
 /**
@@ -152,10 +183,10 @@ export function planBatches(
   return batches;
 }
 
-/** PASS / IGNORED / QUANT / FAIL for one written value. */
+/** PASS / LOST / QUANT / FAIL for one written value. */
 export function classifyResult({ wrote, read, before, min, max }) {
   if (sameValue(read, wrote)) return 'PASS';
-  if (sameValue(read, before)) return 'IGNORED';
+  if (sameValue(read, before)) return 'LOST';
   if (typeof read === 'number' && typeof wrote === 'number') {
     const span = Math.max(1, (max ?? 0) - (min ?? 0));
     if (Math.abs(read - wrote) <= Math.max(2, Math.round(span * 0.03))) return 'QUANT';
@@ -163,7 +194,7 @@ export function classifyResult({ wrote, read, before, min, max }) {
   return 'FAIL';
 }
 
-const CLASS_RANK = { PASS: 0, COUPLED: 1, QUANT: 1, IGNORED: 2, NOLIVE: 0, FAIL: 3, NOREPLY: 3 };
+const CLASS_RANK = { PASS: 0, COUPLED: 1, QUANT: 1, KNOWN: 1, LOST: 2, NOLIVE: 0, FAIL: 3, NOREPLY: 3 };
 
 /**
  * Name-matching for the audible sweep (no driver hint): first continuous, live-sendable
@@ -297,7 +328,7 @@ export function createSelfTestRunner(env) {
     });
     const countBatchPoints = (batches) => {
       let pts = 0;
-      for (let vi = 0; vi < 3; vi++) {
+      for (let vi = 0; vi < MAX_PROBE_POINTS; vi++) {
         for (const b of batches) {
           if (b.some((u) => vi < testValues(u.param).length)) pts++;
         }
@@ -371,7 +402,9 @@ export function createSelfTestRunner(env) {
     const S = {
       done: 0,
       total: Math.max(1, planInfo.totalSteps),
+      maxFraction: 0,
       failures: 0,
+      knownCount: 0,
       hasFailure: false,
       noReply: 0,
       fetchRetries: 0,
@@ -383,12 +416,58 @@ export function createSelfTestRunner(env) {
       progressNoteIdx: 0,
       lastProgressNoteAt: 0,
     };
-    const say = (text) =>
+
+    const knownQuirks = Array.isArray(env.knownQuirks) ? env.knownQuirks : [];
+
+    function quirkAppliesToParam(q, section, u) {
+      const sec = q.section || 'any';
+      if (sec !== 'any' && sec !== section) return false;
+      if (typeof q.match === 'function') return Boolean(q.match(u.param, u.id));
+      if (q.key instanceof RegExp) return q.key.test(String(u.param.key ?? u.id));
+      if (q.key !== undefined) return u.param.key === q.key || String(u.id) === String(q.key);
+      return false;
+    }
+
+    function findKnownQuirk(section, u, wrote, read) {
+      for (const q of knownQuirks) {
+        if (!quirkAppliesToParam(q, section, u)) continue;
+        if (typeof q.matches === 'function') {
+          if (q.matches({ wrote, read, param: u.param, id: u.id, section })) return q;
+          continue;
+        }
+        if (q.wrote !== undefined && !sameValue(wrote, q.wrote)) continue;
+        if (q.read !== undefined && !sameValue(read, q.read)) continue;
+        return q;
+      }
+      return null;
+    }
+
+    function findXpassQuirk(section, u, wrote, read) {
+      for (const q of knownQuirks) {
+        if (!quirkAppliesToParam(q, section, u)) continue;
+        if (typeof q.matches === 'function') {
+          const expects =
+            typeof q.expected === 'function'
+              ? q.expected({ wrote, param: u.param, id: u.id, section })
+              : false;
+          if (expects && !q.matches({ wrote, read, param: u.param, id: u.id, section })) return q;
+          continue;
+        }
+        if (q.wrote !== undefined && !sameValue(wrote, q.wrote)) continue;
+        if (q.read !== undefined && sameValue(read, q.read)) continue;
+        return q;
+      }
+      return null;
+    }
+    const say = (text) => {
+      const frac = Math.max(S.maxFraction, Math.min(0.99, S.done / S.total));
+      S.maxFraction = frac;
       hooks.onProgress?.({
-        fraction: Math.min(0.99, S.done / S.total),
+        fraction: frac,
         text,
         hasFailure: S.hasFailure || S.failures > 0,
       });
+    };
     const tick = (text) => {
       S.done++;
       say(text);
@@ -513,38 +592,75 @@ export function createSelfTestRunner(env) {
       const key = String(u.id);
       let r = results.get(key);
       if (!r) {
-        r = { u, cls: 'PASS', rank: 0, rows: [] };
+        r = { u, cls: 'PASS', rank: 0, everMoved: false, rows: [] };
         results.set(key, r);
       }
       r.rows.push(row);
+      if (
+        row.before !== undefined &&
+        !sameValue(row.wrote, row.before) &&
+        row.cls !== 'LOST' &&
+        row.cls !== 'KNOWN' &&
+        row.cls !== 'NOREPLY' &&
+        row.cls !== 'NOLIVE'
+      ) {
+        r.everMoved = true;
+      }
       if (row.cls === 'FAIL' || row.cls === 'NOREPLY') S.hasFailure = true;
       const rank = CLASS_RANK[row.cls] ?? 0;
       if (rank > r.rank || (rank === r.rank && r.cls === 'PASS' && row.cls !== 'PASS')) {
         r.cls = row.cls;
         r.rank = rank;
       }
+      // If the param responded to at least one value, a later value collapsing back to
+      // `before` (e.g. bit-width wrap 32 -> 0) is a real FAIL, not a lost param.
+      if (r.cls === 'LOST' && r.everMoved) {
+        r.cls = 'FAIL';
+        r.rank = CLASS_RANK.FAIL;
+        S.hasFailure = true;
+      }
     }
 
-    function sectionSummary(title, results, nolive, extraFail = 0, notes = []) {
-      const c = { PASS: 0, COUPLED: 0, QUANT: 0, IGNORED: 0, FAIL: 0 };
+    function sectionSummary(title, results, nolive, extraFail = 0, notes = [], { commitFailures = true } = {}) {
+      const c = { PASS: 0, COUPLED: 0, QUANT: 0, KNOWN: 0, LOST: 0, FAIL: 0 };
       for (const r of results.values()) {
         const k = r.cls === 'NOREPLY' ? 'FAIL' : r.cls;
         c[k] = (c[k] || 0) + 1;
       }
       c.FAIL += extraFail;
-      S.failures += c.FAIL;
+      if (commitFailures) {
+        S.failures += c.FAIL;
+        S.knownCount += c.KNOWN;
+      }
       const coupledPart = c.COUPLED ? `  COUPLED ${c.COUPLED}` : '';
+      const knownPart = c.KNOWN ? `  KNOWN ${c.KNOWN}` : '';
       const head =
-        `${pad(title, 38)}PASS ${c.PASS}${coupledPart}  QUANT ${c.QUANT}  IGNORED ${c.IGNORED}  NOLIVE ${nolive}  FAIL ${c.FAIL}`;
+        `${pad(title, 38)}PASS ${c.PASS}${coupledPart}${knownPart}  QUANT ${c.QUANT}  LOST ${c.LOST}  NOLIVE ${nolive}  FAIL ${c.FAIL}`;
       const detail = [];
-      const ignored = [];
+      const lost = [];
+      const knownGroups = new Map();
       for (const r of results.values()) {
         if (r.cls === 'PASS') continue;
-        if (r.cls === 'IGNORED') {
-          ignored.push(r);
+        if (r.cls === 'LOST') {
+          lost.push(r);
           continue;
         }
-        const row = r.rows.find((x) => x.cls === r.cls) || r.rows[0];
+        if (r.cls === 'KNOWN') {
+          const knownRows = r.rows.filter((x) => x.cls === 'KNOWN');
+          const row = knownRows[knownRows.length - 1] || r.rows[0];
+          const gKey = `${row.wrote}|${row.read}|${row.reason || ''}`;
+          let g = knownGroups.get(gKey);
+          if (!g) {
+            g = { items: [], wrote: row.wrote, read: row.read, reason: row.reason || '' };
+            knownGroups.set(gKey, g);
+          }
+          g.items.push(label(r.u.param));
+          continue;
+        }
+        const row =
+          r.rows.find((x) => x.cls === r.cls) ||
+          (r.cls === 'FAIL' ? r.rows.find((x) => x.cls === 'LOST') : null) ||
+          r.rows[0];
         const lab = pad(label(r.u.param), 24);
         if (r.cls === 'NOREPLY') {
           detail.push(`    FAIL    ${lab} no reply from the synth`);
@@ -555,9 +671,19 @@ export function createSelfTestRunner(env) {
           detail.push(`    ${pad(r.cls, 7)} ${lab} wrote ${row.wrote}  read ${row.read}${cross}`);
         }
       }
-      if (ignored.length) {
-        const names = ignored.map((r) => label(r.u.param));
-        const prefix = `    IGNORED (${ignored.length}): `;
+      for (const g of knownGroups.values()) {
+        const noteSuffix = g.reason ? `   (${g.reason})` : '';
+        if (g.items.length === 1) {
+          detail.push(`    KNOWN   ${pad(g.items[0], 24)} wrote ${g.wrote}  read ${g.read}${noteSuffix}`);
+        } else {
+          detail.push(
+            `    KNOWN   (${g.items.length}) ${g.items[0]} .. ${g.items[g.items.length - 1]}  wrote ${g.wrote}  read ${g.read}${noteSuffix}`
+          );
+        }
+      }
+      if (lost.length) {
+        const names = lost.map((r) => label(r.u.param));
+        const prefix = `    LOST (${lost.length}): `;
         const shown = [];
         for (const nm of names) {
           const next = shown.length ? `${prefix}${shown.join(', ')}, ${nm}` : `${prefix}${nm}`;
@@ -568,7 +694,34 @@ export function createSelfTestRunner(env) {
         detail.push(`${prefix}${shown.join(', ')}${rest > 0 ? ` (+${rest} more)` : ''}`);
       }
       for (const n of notes) detail.push(`    ${n}`);
-      return { head, detail };
+      return { head, detail, counts: c };
+    }
+
+    function renderSection(
+      idx,
+      title,
+      results,
+      nolive,
+      { extraFail = 0, notes = [], pass = 0, totalPasses = MAX_PROBE_POINTS, live = false, partial = false, cap = 60 } = {}
+    ) {
+      const s = sectionSummary(title, results, nolive, extraFail, notes, { commitFailures: !live });
+      let head;
+      if (live) {
+        const parts = [`pass ${pass}/${totalPasses}`, `PASS ${s.counts.PASS}`];
+        if (s.counts.COUPLED) parts.push(`COUPLED ${s.counts.COUPLED}`);
+        if (s.counts.KNOWN) parts.push(`KNOWN ${s.counts.KNOWN}`);
+        if (s.counts.QUANT) parts.push(`QUANT ${s.counts.QUANT}`);
+        if (s.counts.LOST) parts.push(`LOST ${s.counts.LOST}`);
+        if (s.counts.FAIL) parts.push(`FAIL ${s.counts.FAIL}`);
+        if (S.noReply) parts.push(`no-reply ${S.noReply}`);
+        head = `${pad(title, 38)}running… (${parts.join(' · ')})`;
+      } else {
+        head = partial ? `${s.head}  [partial]` : s.head;
+      }
+      const shown = s.detail.slice(0, cap);
+      if (s.detail.length > cap) shown.push(`    … ${s.detail.length - cap} more not shown`);
+      lines.splice(idx, lines.length - idx, head, ...shown);
+      emit();
     }
 
     function flushDetail(detail, cap = 60) {
@@ -622,8 +775,24 @@ export function createSelfTestRunner(env) {
         const d = paramDomain(p);
         const rv = valueOf(read, e.u.id);
         let cls = classifyResult({ wrote: e.wrote, read: rv, before: e.before, min: d[0], max: d[1] });
+        let reason = '';
+        if (cls !== 'PASS') {
+          const q = findKnownQuirk('scratch', e.u, e.wrote, rv);
+          if (q) {
+            cls = 'KNOWN';
+            reason = q.reason || '';
+          }
+        }
         if (entries.length === 1 && cross.length && cls === 'PASS') cls = 'COUPLED';
-        rows.push({ u: e.u, cls, wrote: e.wrote, read: rv, cross: entries.length === 1 ? cross : [] });
+        rows.push({
+          u: e.u,
+          cls,
+          wrote: e.wrote,
+          read: rv,
+          before: e.before,
+          reason,
+          cross: entries.length === 1 ? cross : [],
+        });
       }
       // restore the touched params so the next batch starts from the same synth state
       const restore = patchApi.clone(read);
@@ -634,7 +803,7 @@ export function createSelfTestRunner(env) {
       }
       const nextRef = patchApi.clone(read);
       for (const e of live) setSafe(nextRef, e.u.id, e.before);
-      const dirty = cross.length > 0 || rows.some((r) => r.cls !== 'PASS' && r.cls !== 'NOLIVE');
+      const dirty = cross.length > 0 || rows.some((r) => r.cls !== 'PASS' && r.cls !== 'NOLIVE' && r.cls !== 'KNOWN');
       return { ref: nextRef, rows, crossBatch: entries.length > 1 && cross.length > 0, dirty };
     }
 
@@ -646,64 +815,114 @@ export function createSelfTestRunner(env) {
     }
 
     async function sectionScratch(live, nolive) {
-      const idx = add('[1] PARAM ROUND-TRIP (scratch)             running…');
-      const init = patchApi.createDefault();
-      env.show?.(init);
-      say('Sending the Init patch to the scratch patch');
-      await env.writeScratch(init);
-      await sleep(timing.settleMs * 2);
-      let ref = await readScratchRetry();
-      const ref2 = ref ? await readScratchRetry('scratch patch (stability check)') : null;
-      if (!ref || !ref2) {
-        S.failures++;
-        set(idx, pad('[1] PARAM ROUND-TRIP (scratch)', 38) + 'FAIL  no reply reading the scratch patch (check From Synth port)');
-        return;
-      }
-      volatileFilter(ref, ref2);
+      const title = '[1] PARAM ROUND-TRIP (scratch)';
+      const idx = add(`${pad(title, 38)}running…`);
       const results = makeResults();
-      const batches = planBatches(live, opts.batchSize, {
-        allowCustomUi: true,
-        groupBySection: false,
-      });
-      for (let vi = 0; vi < 3; vi++) {
-        for (const batch of batches) {
-          const entries = [];
-          for (const u of batch) {
-            const vals = testValues(u.param);
-            if (vi >= vals.length) continue;
-            entries.push({ u, val: vals[vi] });
+      const xpassNotes = new Map();
+      const trackXpass = (row) => {
+        if (row.cls !== 'PASS') return;
+        const q = findXpassQuirk('scratch', row.u, row.wrote, row.read);
+        if (q) {
+          const k = `${row.u.id}|${row.wrote}`;
+          if (!xpassNotes.has(k)) {
+            xpassNotes.set(k, `NOTE    ${pad(label(row.u.param), 24)} passed ${row.wrote}→${row.read} (known quirk did not occur)`);
           }
-          if (entries.length === 0) continue;
-          const out = await pointScratch(entries, ref);
-          ref = out.ref;
-          if (out.crossBatch || (entries.length > 1 && out.rows.some((r) => r.cls !== 'PASS' && r.cls !== 'NOLIVE'))) {
-            // Re-sync hardware to Init before isolating each param of the suspicious batch
-            S.total += entries.length;
-            const clean = await resetScratchToInit(init);
-            if (clean) ref = clean;
-            // isolate: re-test each param of the suspicious batch on its own
-            for (const e of entries) {
-              const solo = await pointScratch([{ u: e.u, val: e.val }], ref);
-              ref = solo.ref;
-              for (const r of solo.rows) record(results, r.u, r);
-              if (solo.dirty) {
+        }
+      };
+      let completed = false;
+      let earlyFail = false;
+      try {
+        const init = patchApi.createDefault();
+        env.show?.(init);
+        say('Sending the Init patch to the scratch patch');
+        await env.writeScratch(init);
+        await sleep(timing.settleMs * 2);
+        let ref = await readScratchRetry();
+        const ref2 = ref ? await readScratchRetry('scratch patch (stability check)') : null;
+        if (!ref || !ref2) {
+          earlyFail = true;
+          S.failures++;
+          set(idx, pad(title, 38) + 'FAIL  no reply reading the scratch patch (check From Synth port)');
+          return;
+        }
+        volatileFilter(ref, ref2);
+        const batches = planBatches(live, opts.batchSize, {
+          allowCustomUi: true,
+          groupBySection: false,
+        });
+        for (let vi = 0; vi < MAX_PROBE_POINTS; vi++) {
+          for (const batch of batches) {
+            const entries = [];
+            for (const u of batch) {
+              const vals = testValues(u.param);
+              if (vi >= vals.length) continue;
+              entries.push({ u, val: vals[vi] });
+            }
+            if (entries.length === 0) continue;
+            const out = await pointScratch(entries, ref);
+            ref = out.ref;
+            if (
+              out.crossBatch ||
+              (entries.length > 1 && out.rows.some((r) => r.cls !== 'PASS' && r.cls !== 'NOLIVE' && r.cls !== 'KNOWN'))
+            ) {
+              renderSection(idx, title, results, nolive, {
+                notes: [...xpassNotes.values()],
+                live: true,
+                pass: vi + 1,
+                totalPasses: MAX_PROBE_POINTS,
+              });
+              // Re-sync hardware to Init before isolating each param of the suspicious batch
+              S.total += entries.length;
+              const clean = await resetScratchToInit(init);
+              if (clean) ref = clean;
+              // isolate: re-test each param of the suspicious batch on its own
+              for (const e of entries) {
+                const solo = await pointScratch([{ u: e.u, val: e.val }], ref);
+                ref = solo.ref;
+                for (const r of solo.rows) {
+                  record(results, r.u, r);
+                  trackXpass(r);
+                }
+                renderSection(idx, title, results, nolive, {
+                  notes: [...xpassNotes.values()],
+                  live: true,
+                  pass: vi + 1,
+                  totalPasses: MAX_PROBE_POINTS,
+                });
+                if (solo.dirty) {
+                  const reclean = await resetScratchToInit(init);
+                  if (reclean) ref = reclean;
+                }
+              }
+            } else {
+              for (const r of out.rows) {
+                record(results, r.u, r);
+                trackXpass(r);
+              }
+              renderSection(idx, title, results, nolive, {
+                notes: [...xpassNotes.values()],
+                live: true,
+                pass: vi + 1,
+                totalPasses: MAX_PROBE_POINTS,
+              });
+              if (out.dirty) {
                 const reclean = await resetScratchToInit(init);
                 if (reclean) ref = reclean;
               }
             }
-          } else {
-            for (const r of out.rows) record(results, r.u, r);
-            if (out.dirty) {
-              const reclean = await resetScratchToInit(init);
-              if (reclean) ref = reclean;
-            }
+            await maybePlayProgressNote();
           }
-          await maybePlayProgressNote();
+        }
+        completed = true;
+      } finally {
+        if (!earlyFail) {
+          renderSection(idx, title, results, nolive, {
+            notes: [...xpassNotes.values()],
+            live: false,
+            partial: !completed,
+          });
         }
       }
-      const s = sectionSummary('[1] PARAM ROUND-TRIP (scratch)', results, nolive);
-      set(idx, s.head);
-      flushDetail(s.detail);
     }
 
     // ---------- [1b] user-slot round-trip
@@ -727,10 +946,18 @@ export function createSelfTestRunner(env) {
       const rows = entries.map((e) => {
         const d = paramDomain(e.u.param);
         const rv = valueOf(read, e.u.id);
-        const cls = sameValue(e.wrote, e.before)
+        let cls = sameValue(e.wrote, e.before)
           ? 'PASS'
           : classifyResult({ wrote: e.wrote, read: rv, before: e.before, min: d[0], max: d[1] });
-        return { u: e.u, cls, wrote: e.wrote, read: rv };
+        let reason = '';
+        if (cls !== 'PASS') {
+          const q = findKnownQuirk('slot', e.u, e.wrote, rv);
+          if (q) {
+            cls = 'KNOWN';
+            reason = q.reason || '';
+          }
+        }
+        return { u: e.u, cls, wrote: e.wrote, read: rv, before: e.before, reason };
       });
       return { rows, cross };
     }
@@ -755,53 +982,86 @@ export function createSelfTestRunner(env) {
 
       const results = makeResults();
       const notes = [];
+      const xpassNotes = new Map();
+      const trackXpass = (row) => {
+        if (row.cls !== 'PASS') return;
+        const q = findXpassQuirk('slot', row.u, row.wrote, row.read);
+        if (q) {
+          const k = `${row.u.id}|${row.wrote}`;
+          if (!xpassNotes.has(k)) {
+            xpassNotes.set(k, `NOTE    ${pad(label(row.u.param), 24)} passed ${row.wrote}→${row.read} (known quirk did not occur)`);
+          }
+        }
+      };
       let extraFail = 0;
       let budget = SLOT_RETEST_BUDGET;
       const batches = planBatches(live, SLOT_BATCH_SIZE, {
         allowCustomUi: true,
         groupBySection: false,
       });
-      for (let vi = 0; vi < 3; vi++) {
-        for (const batch of batches) {
-          const entries = [];
-          for (const u of batch) {
-            const vals = testValues(u.param);
-            if (vi >= vals.length) continue;
-            entries.push({ u, val: vals[vi] });
-          }
-          if (entries.length === 0) continue;
-          const out = await pointSlot(entries, slot, init, baselineRef);
-          for (const c of out.cross.slice(0, 5)) {
-            notes.push(`CROSS   ${label(c.p)} changed ${c.a}→${c.b} while writing a batch of ${entries.length}`);
-          }
-          if (out.cross.length) {
-            extraFail += 1;
-            S.hasFailure = true;
-          }
-          const bad = out.rows.filter((r) => r.cls !== 'PASS');
-          if (entries.length > 1 && bad.length) {
-            for (const r of out.rows) {
-              if (r.cls === 'PASS') {
+      let completed = false;
+      try {
+        for (let vi = 0; vi < MAX_PROBE_POINTS; vi++) {
+          for (const batch of batches) {
+            const entries = [];
+            for (const u of batch) {
+              const vals = testValues(u.param);
+              if (vi >= vals.length) continue;
+              entries.push({ u, val: vals[vi] });
+            }
+            if (entries.length === 0) continue;
+            const out = await pointSlot(entries, slot, init, baselineRef);
+            for (const c of out.cross.slice(0, 5)) {
+              notes.push(`CROSS   ${label(c.p)} changed ${c.a}→${c.b} while writing a batch of ${entries.length}`);
+            }
+            if (out.cross.length) {
+              extraFail += 1;
+              S.hasFailure = true;
+            }
+            const bad = out.rows.filter((r) => r.cls !== 'PASS' && r.cls !== 'KNOWN');
+            if (entries.length > 1 && bad.length) {
+              for (const r of out.rows) {
+                if (r.cls === 'PASS' || r.cls === 'KNOWN') {
+                  record(results, r.u, r);
+                  trackXpass(r);
+                } else if (budget > 0) {
+                  budget--;
+                  S.total += 2;
+                  const e = entries.find((x) => x.u === r.u);
+                  const solo = await pointSlot([{ u: e.u, val: e.val }], slot, init, baselineRef);
+                  for (const sr of solo.rows) {
+                    record(results, sr.u, sr);
+                    trackXpass(sr);
+                  }
+                } else {
+                  record(results, r.u, { ...r, cls: r.cls === 'NOREPLY' ? 'NOREPLY' : 'FAIL', note: 'not isolated' });
+                }
+              }
+            } else {
+              for (const r of out.rows) {
                 record(results, r.u, r);
-              } else if (budget > 0) {
-                budget--;
-                S.total += 2;
-                const e = entries.find((x) => x.u === r.u);
-                const solo = await pointSlot([{ u: e.u, val: e.val }], slot, init, baselineRef);
-                for (const sr of solo.rows) record(results, sr.u, sr);
-              } else {
-                record(results, r.u, { ...r, cls: r.cls === 'NOREPLY' ? 'NOREPLY' : 'FAIL', note: 'not isolated' });
+                trackXpass(r);
               }
             }
-          } else {
-            for (const r of out.rows) record(results, r.u, r);
+            renderSection(idx, title, results, nolive, {
+              extraFail,
+              notes: [...notes.slice(0, 10), ...xpassNotes.values()],
+              live: true,
+              pass: vi + 1,
+              totalPasses: MAX_PROBE_POINTS,
+            });
+            await maybePlayProgressNote();
           }
-          await maybePlayProgressNote();
         }
+        completed = true;
+      } finally {
+        renderSection(idx, title, results, nolive, {
+          extraFail,
+          notes: [...notes.slice(0, 10), ...xpassNotes.values()],
+          live: false,
+          partial: !completed,
+        });
       }
-      const s = sectionSummary(title, results, nolive, extraFail, notes.slice(0, 10));
-      set(idx, s.head);
-      flushDetail(s.detail);
     }
 
     // ---------- random full patch (used by [2] slot B and [3])
@@ -1147,9 +1407,12 @@ export function createSelfTestRunner(env) {
         add(`  ${parts.join('   ')}`);
       }
     }
+    const knownNote = S.knownCount
+      ? ` (${S.knownCount} known hardware quirk${S.knownCount === 1 ? '' : 's'})`
+      : '';
     const summary = aborted
-      ? `SUMMARY: aborted, ${S.failures} failure${S.failures === 1 ? '' : 's'} so far`
-      : `SUMMARY: ${S.failures} failure${S.failures === 1 ? '' : 's'}${restoreFailed ? '  (RESTORE FAILED: back up and check the slots!)' : ''}`;
+      ? `SUMMARY: aborted, ${S.failures} failure${S.failures === 1 ? '' : 's'} so far${knownNote}`
+      : `SUMMARY: ${S.failures} failure${S.failures === 1 ? '' : 's'}${knownNote}${restoreFailed ? '  (RESTORE FAILED: back up and check the slots!)' : ''}`;
     add(summary);
     hooks.onProgress?.({
       fraction: 1,
@@ -1159,6 +1422,7 @@ export function createSelfTestRunner(env) {
     return {
       text: lines.join('\n'),
       failures: S.failures,
+      knownCount: S.knownCount,
       aborted,
       fatal: fatal ? fatal.message : null,
       restoreFailed,

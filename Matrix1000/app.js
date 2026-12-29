@@ -461,6 +461,9 @@ const engine = createEditorEngine({
 
   midi: {
     editThrottleMs: 35,
+    paramPushDelayMs: 75,
+    scratchSettleMs: 160,
+    selfTestTiming: { settleMs: 120, fetchGapMs: 80 },
     groupStoreDelayMs: 120,
     groupFetchTimeoutMs: 1500,
     groupFetchDelayMs: 30,
@@ -626,6 +629,25 @@ const engine = createEditorEngine({
       }
       return false;
     },
+  },
+
+  selfTest: {
+    knownQuirks: [
+      {
+        section: 'slot',
+        key: 'env2Delay',
+        matches: ({ wrote, read }) => wrote >= 32 && read === (wrote & 0x1f),
+        expected: ({ wrote }) => wrote >= 32,
+        reason: 'packed User RAM drops bit 5 (& 0x1F)',
+      },
+      {
+        section: 'slot',
+        key: /^mod\d+_dst$/,
+        wrote: 32,
+        read: 0,
+        reason: 'packed User RAM stores 5-bit dest (0..31; 32 wraps to 0)',
+      },
+    ],
   },
 
   ui: {

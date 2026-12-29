@@ -14,6 +14,7 @@ import {
   pickSaveSyxFile,
   triggerDownload,
 } from './file-io.js';
+import { hasUnsavedGroupWork } from './group-sidebar.js';
 
 export function createGroupFileIO(config) {
   const {
@@ -38,92 +39,56 @@ export function createGroupFileIO(config) {
     countUnsyncedSlots = () => 0,
     beforeSave = null,
     onAfterSave = null,
+    onStatusChange = null,
     onBankLoaded,
     isActive = () => true,
     setActionStatus,
   } = config;
 
   function updateStatus() {
+    onStatusChange?.({ linked: Boolean(state.activeFileName), dirty: Boolean(state.fileDirty) });
     if (elements.btnBankRevert) {
       const canRevert =
         Boolean(state.activeFileHandle) && Boolean(state.fileDirty || isScratchDirty());
       elements.btnBankRevert.disabled = !canRevert;
     }
-    const pill = elements.bankFileStatus;
     const dot = elements.docDot;
     const nameInput = elements.docNameInput;
-    if (dot && nameInput) {
-      const linked = Boolean(state.activeFileName);
-      const savedInSync = linked && !state.fileDirty;
-      const unlinkedVolatile = !linked && Boolean(state.fileDirty) && countUnsyncedSlots() > 0;
-      const dotState = savedInSync
-        ? 'saved'
-        : linked
-          ? 'dirty'
-          : unlinkedVolatile
-            ? 'unlinked-dirty'
-            : 'unlinked';
-      dot.className = `doc-dot ${dotState}`;
-      if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
-      elements.btnBankSave?.classList.toggle('needs-save', linked ? Boolean(state.fileDirty) : unlinkedVolatile);
-      nameInput.classList.toggle('unlinked', !linked);
-      if (document.activeElement !== nameInput) {
-        const bank = getWorkingBank();
-        nameInput.value = linked
-          ? state.activeFileName
-          : (bank?.name || (getSuggestedFilename ? getSuggestedFilename(bank) : ''));
-      }
-      const tip = savedInSync
-        ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
-        : linked
-          ? `Unsaved changes — click red dot or use file menu to update ${state.activeFileName}`
-          : unlinkedVolatile
-            ? 'Not saved to disk or synth — edit filename and click grey dot to Save or use file menu.'
-            : 'Not yet saved to disk — edit filename and click grey dot to Save or use file menu.';
-      nameInput.title = tip;
-      dot.title = tip;
-      return;
-    }
-    if (!pill) return;
-    if (dot) {
-      const savedInSync = Boolean(state.activeFileName) && !state.fileDirty;
-      dot.className = `doc-dot ${savedInSync ? 'saved' : 'dirty'}`;
-      if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
-      if (state.activeFileName) {
-        pill.textContent = state.activeFileName;
-        pill.className = `bank-file-pill ${savedInSync ? 'linked' : 'dirty'}`;
-        const tip = savedInSync
-          ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
-          : `Unsaved group changes — click red dot or use file menu to update ${state.activeFileName}`;
-        pill.title = tip;
-        dot.title = tip;
-      } else {
-        pill.textContent = state.fileDirty ? 'Unsaved Group' : 'Unsaved Group (not on disk)';
-        pill.className = 'bank-file-pill dirty';
-        const tip = 'Group is not yet saved to disk — click red dot or use file menu to create a .json file';
-        pill.title = tip;
-        dot.title = tip;
-      }
-      return;
-    }
-    if (state.activeFileName) {
-      pill.textContent = state.fileDirty
-        ? `● ${state.activeFileName}`
-        : `✓ ${state.activeFileName}`;
-      pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : 'linked'}`;
-      pill.title = state.fileDirty
-        ? `Modified locally — click Save in the file menu to write to ${state.activeFileName}`
-        : `Saved in sync with ${state.activeFileName}`;
-    } else {
-      pill.textContent = state.fileDirty ? '● Local auto-save (unsaved to disk)' : 'Local auto-save';
-      pill.className = `bank-file-pill ${state.fileDirty ? 'dirty' : ''}`;
-      pill.title = 'Stored in browser localStorage';
-    }
-  }
+    if (!dot || !nameInput) return;
 
-  function markDirty() {
-    state.fileDirty = true;
-    updateStatus();
+    const linked = Boolean(state.activeFileName);
+    const groupDirty = hasUnsavedGroupWork({
+      fileLinked: linked,
+      fileDirty: state.fileDirty,
+      unsyncedSlots: countUnsyncedSlots(),
+    });
+    const savedInSync = linked && !state.fileDirty;
+    const dotState = savedInSync
+      ? 'saved'
+      : linked
+        ? 'dirty'
+        : groupDirty
+          ? 'unlinked-dirty'
+          : 'unlinked';
+    dot.className = `doc-dot ${dotState}`;
+    if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
+    elements.btnBankSave?.classList.toggle('needs-save', groupDirty);
+    nameInput.classList.toggle('unlinked', !linked);
+    if (document.activeElement !== nameInput) {
+      const bank = getWorkingBank();
+      nameInput.value = linked
+        ? state.activeFileName
+        : (bank?.name || (getSuggestedFilename ? getSuggestedFilename(bank) : ''));
+    }
+    const tip = savedInSync
+      ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
+      : linked
+        ? `Unsaved changes — click red dot or use file menu to update ${state.activeFileName}`
+        : groupDirty
+          ? 'Not saved to disk or synth — edit filename and click grey dot to Save or use file menu.'
+          : 'Not yet saved to disk — edit filename and click grey dot to Save or use file menu.';
+    nameInput.title = tip;
+    dot.title = tip;
   }
 
   function markClean() {
@@ -139,11 +104,14 @@ export function createGroupFileIO(config) {
     updateStatus();
   }
 
-  async function restoreHandle() {
+  async function restoreHandle({ restoreActiveLink = true } = {}) {
     const savedHandle = await loadRememberedFileHandle?.();
     if (savedHandle && savedHandle.name) {
-      state.activeFileHandle = savedHandle;
-      state.activeFileName = savedHandle.name;
+      state.lastDirHandle = savedHandle;
+      if (restoreActiveLink) {
+        state.activeFileHandle = savedHandle;
+        state.activeFileName = savedHandle.name;
+      }
     }
     updateStatus();
   }
@@ -334,7 +302,6 @@ export function createGroupFileIO(config) {
 
   return {
     updateStatus,
-    markDirty,
     markClean,
     unlink,
     restoreHandle,

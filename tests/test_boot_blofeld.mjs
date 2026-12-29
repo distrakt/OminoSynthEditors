@@ -130,7 +130,16 @@ let midiOutPort = {
   send(bytes) { sentMidi.push(Array.from(bytes)); },
 };
 
-globalThis.window = { name: '', addEventListener() {} };
+const windowListeners = {};
+globalThis.window = {
+  name: '',
+  addEventListener(type, fn) {
+    (windowListeners[type] ||= []).push(fn);
+  },
+  dispatchEvent(ev) {
+    (windowListeners[ev.type] || []).forEach((fn) => fn(ev));
+  },
+};
 globalThis.document = {
   body: makeEl('body'),
   activeElement: null,
@@ -206,8 +215,8 @@ if (!docDot.classList.contains('doc-dot') || !docDot.classList.contains('unlinke
 }
 const synthStrip = elementsById.get('bank-synth-strip');
 const synthStripText = elementsById.get('bank-synth-strip-text');
-if (!synthStrip.classList.contains('differs') || synthStripText.textContent !== '16 not in synth') {
-  throw new Error(`Expected synth strip "16 not in synth" differs, got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+if (synthStrip.classList.contains('differs') || synthStripText.textContent !== 'Fetch ← Synth or Open…') {
+  throw new Error(`Expected fresh calm synth strip "Fetch ← Synth or Open…", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
 }
 if (ramSelect.children.length !== 64) throw new Error(`Expected 64 RAM groups, got ${ramSelect.children.length}`);
 if (chSelect.children.length !== 16) throw new Error(`Expected 16 MIDI channels, got ${chSelect.children.length}`);
@@ -241,9 +250,15 @@ const d0Dirty = getSlotDots(0);
 if (!d0Dirty.compDot.classList.contains('needs-action') || !d0Dirty.synthDot.classList.contains('needs-action')) {
   throw new Error(`Expected both slot 0 dots red (needs-action) after edit, got "${d0Dirty.compDot.className}" / "${d0Dirty.synthDot.className}"`);
 }
+if (elementsById.get('btn-send-bank').disabled || !elementsById.get('btn-send-bank').classList.contains('needs-sync')) {
+  throw new Error('Expected Store → Synth enabled & lit once active slot has dirty Scratch edits');
+}
+if (synthStripText.textContent !== '1 not in synth') {
+  throw new Error(`Expected synth strip "1 not in synth" after Follow Knobs edit, got "${synthStripText.textContent}"`);
+}
 const d1Init = getSlotDots(1);
-if (!d1Init.compDot.classList.contains('disk-unsaved') || !d1Init.synthDot.classList.contains('needs-action')) {
-  throw new Error(`Expected slot 1 disk-unsaved + needs-action, got "${d1Init.compDot.className}" / "${d1Init.synthDot.className}"`);
+if (!d1Init.compDot.classList.contains('virgin') || !d1Init.synthDot.classList.contains('virgin')) {
+  throw new Error(`Expected slot 1 virgin + virgin on fresh boot, got "${d1Init.compDot.className}" / "${d1Init.synthDot.className}"`);
 }
 const sentBeforeSlot1 = sentMidi.length;
 d1Init.synthBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
@@ -252,10 +267,10 @@ if (!d1AfterSynth.synthDot.classList.contains('synced') || !d1AfterSynth.compDot
   throw new Error(`Expected slot 1 synced on right & disk-unsaved on left after clicking Synth dot, got "${d1AfterSynth.compDot.className}" / "${d1AfterSynth.synthDot.className}"`);
 }
 if (sentMidi.length !== sentBeforeSlot1 + 1 || sentMidi[sentBeforeSlot1].length !== 392) {
-  throw new Error('Clicking red Synth dot should transmit one 392B SNDD');
+  throw new Error('Clicking Synth dot should transmit one 392B SNDD');
 }
-if (synthStripText.textContent !== '15 of 16 not in synth') {
-  throw new Error(`Expected synth strip "15 of 16 not in synth", got "${synthStripText.textContent}"`);
+if (synthStripText.textContent !== '1 of 2 not in synth') {
+  throw new Error(`Expected synth strip "1 of 2 not in synth" (slot 0 dirty scratch + slot 1 synced), got "${synthStripText.textContent}"`);
 }
 
 // Verify dynamic FX 2 visibility
@@ -322,6 +337,44 @@ if (elementsById.get('pills-filter1').children.length !== 0) {
 }
 if (sentMidi.length !== sentBefore + 2 || sentMidi[sentMidi.length - 1].length !== 392) {
   throw new Error('Compare Orig should send 392B SNDD Edit Buffer');
+}
+
+// Verify Option-click single-slot Fetch (Alt swaps button to "Fetch ← A003" and fetches slot into Group + Scratch)
+const { encodePatchSysEx, createInitPatch: createBlofeldPatch } = await import('../Blofeld/blofeld-midi.js');
+elementsById.get('btn-revert-scratch').dispatchEvent({ type: 'click' });
+slotList.children[2].dispatchEvent({ type: 'click' }); // select clean virgin slot A003
+await Promise.resolve();
+const btnFetchBank = elementsById.get('btn-fetch-bank');
+window.dispatchEvent({ type: 'keydown', key: 'Alt' });
+if (btnFetchBank.textContent !== 'Fetch ← A003' || !btnFetchBank.classList.contains('btn-fetch-single')) {
+  throw new Error(`Expected Alt to switch Fetch button to "Fetch ← A003", got "${btnFetchBank.textContent}" (${btnFetchBank.className})`);
+}
+window.dispatchEvent({ type: 'keyup', key: 'Alt' });
+if (btnFetchBank.textContent !== 'Fetch ← Synth' || btnFetchBank.classList.contains('btn-fetch-single')) {
+  throw new Error(`Expected Alt release to restore "Fetch ← Synth", got "${btnFetchBank.textContent}"`);
+}
+const sentBeforeSingleFetch = sentMidi.length;
+btnFetchBank.dispatchEvent({ type: 'click', altKey: true });
+await Promise.resolve();
+await Promise.resolve();
+if (sentMidi.length !== sentBeforeSingleFetch + 1 || sentMidi[sentMidi.length - 1].length !== 9) {
+  throw new Error(`Expected 9B SNDR single-slot request for A003, got ${sentMidi.length - sentBeforeSingleFetch} msgs`);
+}
+const icePad = createBlofeldPatch('pad');
+icePad.name = 'Ice Pad';
+midiInPort.onmidimessage({ data: encodePatchSysEx(icePad, 0, 2) });
+await Promise.resolve();
+await Promise.resolve();
+const d2Fetched = getSlotDots(2);
+const d3StillVirgin = getSlotDots(3);
+if (!d2Fetched.compDot.classList.contains('disk-unsaved') || !d2Fetched.synthDot.classList.contains('synced')) {
+  throw new Error(`Expected A003 dots disk-unsaved + synced after Option-Fetch, got "${d2Fetched.compDot.className}" / "${d2Fetched.synthDot.className}"`);
+}
+if (!d3StillVirgin.compDot.classList.contains('virgin') || !d3StillVirgin.synthDot.classList.contains('virgin')) {
+  throw new Error('Expected untouched neighbor A004 to stay virgin after single-slot Option-Fetch');
+}
+if (elementsById.get('hw-name-input').value !== 'Ice Pad' || slotList.children[2].children[1].textContent !== 'Ice Pad') {
+  throw new Error(`Expected A003 & Scratch name "Ice Pad", got "${slotList.children[2].children[1].textContent}" / "${elementsById.get('hw-name-input').value}"`);
 }
 
 print(`BLOFELD BOOT, FOLLOW-KNOBS, DYNAMIC FX, HERO PILLS & DEEP DIVE PASSED: renderedRows=${totalControls} (208 params + 16 Mod + 4 Modf + 16 Arp), sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}, chOpts=${chSelect.children.length}`);
