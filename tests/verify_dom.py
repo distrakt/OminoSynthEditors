@@ -70,6 +70,7 @@ def audit_app(name, html_rel, app_rel, midi_rel):
     assert m, f'{name}: Missing #unsaved-dialog'
     dlg = m.group(0)
     assert 'data-role="unsaved-msg"' in dlg, f'{name}: Missing data-role="unsaved-msg" in #unsaved-dialog'
+    assert 'data-role="unsaved-note"' in dlg, f'{name}: Missing data-role="unsaved-note" in #unsaved-dialog'
     for act in ('store-origin', 'store-as', 'discard', 'cancel'):
         assert f'data-action="{act}"' in dlg, f'{name}: Missing data-action="{act}" in #unsaved-dialog'
 

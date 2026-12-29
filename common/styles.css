@@ -232,20 +232,6 @@ html, body {
   bottom: calc(100% + 6px);
 }
 
-.btn-menu-dots {
-  min-width: 28px;
-  padding: 0 7px;
-  font-size: 14px;
-  line-height: 1;
-  letter-spacing: 0.04em;
-}
-
-.btn-mini.btn-menu-dots {
-  min-width: 26px;
-  padding: 0 6px;
-  font-size: 13px;
-}
-
 .btn-menu-caret {
   min-width: 28px;
   padding: 0 7px;
@@ -827,6 +813,20 @@ html, body {
   border-color: var(--sci-cyan);
 }
 
+.btn-store-origin.needs-store {
+  background: linear-gradient(180deg, #d6760c 0%, #a25206 100%);
+  border-color: var(--sci-amber);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 1px 10px rgba(255, 159, 36, 0.3);
+}
+
+.btn-store-origin.needs-store:hover:not(:disabled) {
+  background: linear-gradient(180deg, #e88414 0%, #b85f0a 100%);
+  border-color: #ffc266;
+  box-shadow: 0 1px 12px rgba(255, 159, 36, 0.45);
+}
+
 .btn-subtle {
   background: var(--bg-subpanel);
   color: var(--text-secondary);
@@ -1199,6 +1199,18 @@ html, body {
   box-shadow: 0 0 7px rgba(47, 214, 123, 0.55);
 }
 
+.doc-dot.unlinked,
+.doc-dot.unlinked-dirty {
+  background: #6c7385;
+  cursor: pointer;
+}
+
+.doc-dot.unlinked:hover,
+.doc-dot.unlinked-dirty:hover {
+  background: #8790a6;
+  transform: scale(1.18);
+}
+
 .doc-dot.dirty {
   background: #e8453c;
   box-shadow: 0 0 7px rgba(232, 69, 60, 0.55);
@@ -1209,7 +1221,8 @@ html, body {
   transform: scale(1.18);
 }
 
-.doc-dot.dirty::after {
+.doc-dot.dirty::after,
+.doc-dot.unlinked-dirty::after {
   content: '';
   position: absolute;
   top: 50%;

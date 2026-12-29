@@ -10,6 +10,7 @@
 export function createUnsavedDialog(dialogEl) {
   const titleEl = dialogEl.querySelector('.modal-header h2');
   const msgEl = dialogEl.querySelector('[data-role="unsaved-msg"]');
+  const noteEl = dialogEl.querySelector('[data-role="unsaved-note"]');
   const btnStoreOrigin = dialogEl.querySelector('[data-action="store-origin"]');
   const btnStoreAs = dialogEl.querySelector('[data-action="store-as"]');
   const btnDiscard = dialogEl.querySelector('[data-action="discard"]');
@@ -21,6 +22,7 @@ export function createUnsavedDialog(dialogEl) {
   return function promptUnsaved({
     title = 'Unsaved Scratch Changes',
     message = null,
+    note = null,
     originLabel = '',
     writableOriginLabel = null,
     nextActionLabel = 'switch patches',
@@ -34,6 +36,10 @@ export function createUnsavedDialog(dialogEl) {
       msgEl.textContent =
         message ||
         `Scratch patch (${originLabel}) has unsaved edits. What would you like to do before you ${nextActionLabel}?`;
+      if (noteEl) {
+        noteEl.textContent = note || '';
+        noteEl.classList.toggle('hidden', !note);
+      }
 
       btnDiscard.textContent = discardLabel;
 
@@ -122,7 +128,7 @@ export function createUnsavedGuards(promptUnsaved, config) {
     synthName,
     isScratchDirty,
     isFileDirty,
-    hasMidiOut,
+    isFileLinked = () => true,
     getOriginLabel,
     getWritableOrigin,
     getGroupDocLabel,
@@ -132,7 +138,6 @@ export function createUnsavedGuards(promptUnsaved, config) {
     onSaveScratchToOrigin,
     onOpenStoreTo,
     onSaveGroupToDisk,
-    onStoreUnsyncedToSynth,
   } = config;
 
   async function guardUnsavedChanges(nextActionLabel) {
@@ -182,41 +187,31 @@ export function createUnsavedGuards(promptUnsaved, config) {
   async function guardUnsavedGroup(nextActionLabel) {
     if (!isFileDirty()) return true;
 
+    const linked = Boolean(isFileLinked());
     const unsyncedCount = countUnsyncedSlots();
-    const canStore = unsyncedCount > 0 && hasMidiOut();
-    let alsoStore = canStore && getAlsoStoreToSynth();
-    const primaryText = (store) => (store ? 'Save & Store Group' : 'Save Group');
+    if (!linked && unsyncedCount === 0) return true;
+
+    const message = linked
+      ? `Group "${getGroupDocLabel()}" has unsaved changes. Save to disk before you ${nextActionLabel}?`
+      : `Group "${getGroupDocLabel()}" has not been saved to disk. Save before you ${nextActionLabel}?`;
+
+    const note =
+      unsyncedCount > 0
+        ? `Note: ${unsyncedCount === 1 ? '1 slot is' : `${unsyncedCount} slots are`} not stored on ${synthName} (Cancel to store first).`
+        : null;
 
     const choice = await promptUnsaved({
       title: 'Unsaved Group Changes',
-      message: `Group "${getGroupDocLabel()}" has unsaved changes. Save to disk before you ${nextActionLabel}?`,
-      primaryLabel: primaryText(alsoStore),
+      message,
+      note,
+      primaryLabel: linked ? 'Save Group' : 'Save Group…',
       secondaryLabel: null,
       discardLabel: 'Discard Group Changes',
-      checkbox: canStore
-        ? {
-            label:
-              unsyncedCount === 1
-                ? `Also store 1 unsynced slot to ${synthName}`
-                : `Also store ${unsyncedCount} unsynced slots to ${synthName}`,
-            checked: alsoStore,
-            onChange: (checked, { setPrimaryLabel }) => {
-              alsoStore = checked;
-              setAlsoStoreToSynth(checked);
-              setPrimaryLabel(primaryText(checked));
-            },
-          }
-        : null,
     });
 
     if (choice === 'cancel') return false;
     if (choice === 'store-origin') {
-      const saved = await onSaveGroupToDisk();
-      if (!saved) return false;
-      if (alsoStore && canStore) {
-        await onStoreUnsyncedToSynth();
-      }
-      return true;
+      return Boolean(await onSaveGroupToDisk());
     }
     return true;
   }

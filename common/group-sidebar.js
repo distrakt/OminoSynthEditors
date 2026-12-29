@@ -6,11 +6,18 @@
  * inline slot renaming, unified filename bar wiring, and Option/Alt-key force Store preview.
  */
 
+import { compactDateString } from './file-io.js';
+
+export function buildGroupFilename(prefix, rangeInfo, sanitizeFilename, { isNew = false, date = new Date() } = {}) {
+  const tag = rangeInfo?.shortLabel ? sanitizeFilename(rangeInfo.shortLabel) : '';
+  const parts = [prefix, tag, isNew ? 'new' : '', compactDateString(date)].filter(Boolean);
+  return `${parts.join('-')}.json`;
+}
+
 export function suggestGroupFilename(prefix, bank, rangeInfo, sanitizeFilename) {
   const trimmed = (bank?.name || '').trim();
   if (!trimmed || (rangeInfo?.label && trimmed === rangeInfo.label)) {
-    const tag = rangeInfo?.shortLabel ? sanitizeFilename(rangeInfo.shortLabel) : 'group';
-    return `${prefix}-${tag}.json`;
+    return buildGroupFilename(prefix, rangeInfo, sanitizeFilename);
   }
   const base = trimmed.replace(/\.json$/i, '');
   return `${sanitizeFilename(base)}.json`;

@@ -19,7 +19,7 @@ import { createWebMidiHost } from './webmidi-host.js';
 import { createParamControls } from './param-controls.js';
 import { createArchiveBrowser } from './archive-browser.js';
 import { createGroupFileIO } from './group-file-io.js';
-import { createGroupSidebar, suggestGroupFilename } from './group-sidebar.js';
+import { createGroupSidebar, suggestGroupFilename, buildGroupFilename } from './group-sidebar.js';
 import { isDisposablePatchName } from './bank-store-factory.js';
 import { mountEditorChrome, mountMultiModeChrome } from './editor-chrome.js';
 import { createSelfTestRunner } from './hardware-selftest.js';
@@ -346,6 +346,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     btnClearSlot: byId('btn-clear-slot'),
     btnBankNew: byId('btn-bank-new'),
     btnBankOpen: byId('btn-bank-open'),
+    btnBankOpenInRange: supportsRanges ? optPaneById('btn-bank-open-in-range') : null,
     btnBankSave: byId('btn-bank-save'),
     btnBankSaveAs: byId('btn-bank-save-as'),
     btnBankRevert: optPaneById('btn-bank-revert'),
@@ -1705,12 +1706,14 @@ export function createEditorEngine(driver, hostCtx = null) {
       const code = addressing.formatOriginCode(o);
       const inGroup = addressing.originToGroupSlotKey(state.workingBank, o) !== null;
       el.btnStoreOrigin.classList.remove('hidden');
+      el.btnStoreOrigin.classList.toggle('needs-store', Boolean(state.scratchDirty));
       el.storeOriginLabel.textContent = `Store → ${code}`;
       el.btnStoreOrigin.title = inGroup
         ? `Save scratch patch to Group slot ${code} and store to ${meta.synthName} slot ${code}`
         : `Store scratch patch to ${meta.synthName} slot ${code}`;
     } else {
       el.btnStoreOrigin.classList.add('hidden');
+      el.btnStoreOrigin.classList.remove('needs-store');
     }
 
     if (document.activeElement !== el.patchNameInput) {
@@ -1841,6 +1844,15 @@ export function createEditorEngine(driver, hostCtx = null) {
     }
   }
 
+  const countUnsyncedSlots = () => {
+    let n = 0;
+    for (const key of bankStore.getSlotKeys(state.workingBank)) {
+      const s = bankStore.getSlot(state.workingBank, key);
+      if (s && !s.synced) n++;
+    }
+    return n;
+  };
+
   // ==================== UNSAVED GUARDS ====================
   const promptUnsaved = createUnsavedDialog(el.unsavedDialog);
   const {
@@ -1854,7 +1866,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     synthName: meta.synthName,
     isScratchDirty: () => state.scratchDirty,
     isFileDirty: () => state.fileDirty,
-    hasMidiOut: () => Boolean(state.midiOut),
+    isFileLinked: () => Boolean(state.activeFileName),
     getOriginLabel: () => state.origin?.label || 'Scratch',
     getWritableOrigin: () => {
       if (!addressing.isWritableOrigin(state.origin)) return null;
@@ -1867,14 +1879,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       state.activeFileName ||
       state.workingBank?.name ||
       addressing.getRangeInfo(state.workingBank).label,
-    countUnsyncedSlots: () => {
-      let n = 0;
-      for (const key of bankStore.getSlotKeys(state.workingBank)) {
-        const s = bankStore.getSlot(state.workingBank, key);
-        if (s && !s.synced) n++;
-      }
-      return n;
-    },
+    countUnsyncedSlots,
     getAlsoStoreToSynth: () => state.alsoStoreToSynth,
     setAlsoStoreToSynth: (v) => {
       state.alsoStoreToSynth = v;
@@ -1886,8 +1891,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       }),
     onOpenStoreTo: openStoreToDialogAsync,
     onSaveGroupToDisk: () => groupFileIO.save(false),
-    onStoreUnsyncedToSynth: () =>
-      storeWholeGroupToHardware(state.workingBank?.groupId, { onlyUnsynced: true }),
   });
 
   // ==================== PATCH GROUP OPERATIONS ====================
@@ -2398,6 +2401,14 @@ export function createEditorEngine(driver, hostCtx = null) {
       }
 
       if (fetched > 0 || emptyCount > 0) {
+        if (!state.activeFileName) {
+          state.workingBank.name = buildGroupFilename(
+            meta.filePrefix,
+            rangeInfo,
+            storeMod.sanitizeFilename,
+            { isNew: false }
+          );
+        }
         storeMod.saveWorkingBank(state.workingBank);
         groupFileIO.markClean();
         const activeKey = addressing.isWritableOrigin(state.origin)
@@ -2519,6 +2530,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     guardUnsavedGroup,
     confirmRevertFile,
     isScratchDirty: () => state.scratchDirty,
+    countUnsyncedSlots,
     beforeSave,
     onAfterSave: ({ fileName }) => {
       if (fileName) state.workingBank.name = fileName;
@@ -2529,7 +2541,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       storeMod.saveWorkingBank(state.workingBank);
       renderBankSidebar();
     },
-    onBankLoaded: (bank, { isSyx, fileName, handle, isRevert = false }) => {
+    onBankLoaded: (bank, { isSyx, fileName, handle, isRevert = false, keepCurrentRange = false }) => {
       if (!isSyx && fileName) bank.name = fileName;
       if (handle) state.lastDirHandle = handle;
       for (const key of bankStore.getSlotKeys(bank)) {
@@ -2537,12 +2549,15 @@ export function createEditorEngine(driver, hostCtx = null) {
         if (slot) slot.diskSynced = !isSyx && Boolean(handle);
       }
       loadBankIntoWorkspace(bank, handle, handle ? fileName : '');
+      const rangeLbl = addressing.getRangeInfo(bank).label;
       setActionStatus(
         isRevert
           ? `Reverted group to "${fileName}" (synth slots unchanged)`
           : isSyx
             ? `Loaded ${storeMod.countPopulatedSlots(bank)} patches from ${fileName} (synth slots unchanged)`
-            : `Opened group "${bank.name}" from ${fileName} (synth slots unchanged)`,
+            : keepCurrentRange
+              ? `Opened "${bank.name}" into ${rangeLbl} (synth slots unchanged)`
+              : `Opened group "${bank.name}" from ${fileName} (synth slots unchanged)`,
         'ok'
       );
     },
@@ -3246,6 +3261,9 @@ export function createEditorEngine(driver, hostCtx = null) {
         }
 
         const fresh = storeMod.createEmptyBank('', nextGroup.id);
+        fresh.name = buildGroupFilename(meta.filePrefix, nextGroup, storeMod.sanitizeFilename, {
+          isNew: false,
+        });
         for (const key of bankStore.getSlotKeys(fresh)) {
           bankStore.setSlot(fresh, key, makeSilentSlot(key));
         }
@@ -3366,6 +3384,12 @@ export function createEditorEngine(driver, hostCtx = null) {
       const fresh = supportsRanges
         ? storeMod.createEmptyBank('', state.workingBank.groupId)
         : storeMod.createEmptyBank('');
+      fresh.name = buildGroupFilename(
+        meta.filePrefix,
+        addressing.getRangeInfo(fresh),
+        storeMod.sanitizeFilename,
+        { isNew: true }
+      );
       for (const key of bankStore.getSlotKeys(fresh)) {
         bankStore.setSlot(fresh, key, makeSilentSlot(key));
       }

@@ -227,8 +227,8 @@ if (savedPrefs.followKnobs !== false) {
 const docDot = elementsById.get('bank-doc-dot');
 const nameInput = elementsById.get('bank-name-input');
 const synthStrip = elementsById.get('bank-synth-strip-text');
-if (!docDot || !docDot.classList.contains('dirty')) {
-  throw new Error('Expected dirty big doc-dot on unlinked group');
+if (!docDot || !docDot.classList.contains('unlinked')) {
+  throw new Error(`Expected unlinked grey doc-dot on unlinked group, got ${docDot?.className}`);
 }
 if (!nameInput || nameInput.value !== 'pro800-a00-a19.json' || !nameInput.classList.contains('unlinked')) {
   throw new Error(`Expected unlinked pro800-a00-a19.json filename, got "${nameInput?.value}" (${nameInput?.className})`);

@@ -164,7 +164,7 @@ if (which === 'Max') {
   const synthStrip = byId.get('bank-synth-strip');
   const synthStripText = byId.get('bank-synth-strip-text');
   const nameInput = byId.get('bank-name-input');
-  if (!docDot.className.includes('dirty')) throw new Error(`Expected MAX doc-dot dirty, got ${docDot.className}`);
+  if (!docDot.className.includes('unlinked')) throw new Error(`Expected MAX doc-dot unlinked, got ${docDot.className}`);
   if (nameInput.value !== 'max-80-98.json' || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked max-80-98.json filename, got "${nameInput.value}"`);
   }
@@ -199,6 +199,9 @@ if (which === 'Max') {
   if (!byId.get('origin-dirty').classList.contains('hidden')) {
     throw new Error('Expected Scratch to be clean (committed into Group slot) after Randomize on /saw');
   }
+  if (!docDot.className.includes('unlinked-dirty')) {
+    throw new Error(`Expected MAX doc-dot unlinked-dirty after Randomize, got ${docDot.className}`);
+  }
   print(`  MAX details: doc="${nameInput.value}", strip="${synthStripText.textContent}"`);
 }
 
@@ -209,7 +212,7 @@ if (which === 'Matrix1000') {
   const synthStrip = byId.get('bank-synth-strip');
   const synthStripText = byId.get('bank-synth-strip-text');
   const nameInput = byId.get('bank-name-input');
-  if (!docDot.className.includes('dirty')) throw new Error(`Expected M1000 doc-dot dirty, got ${docDot.className}`);
+  if (!docDot.className.includes('unlinked')) throw new Error(`Expected M1000 doc-dot unlinked, got ${docDot.className}`);
   if (!nameInput.value.endsWith('.json') || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked .json filename, got "${nameInput.value}"`);
   }

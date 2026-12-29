@@ -201,8 +201,8 @@ if (!slotList.children[0].classList.contains('bank-slot-row') || !slotList.child
   throw new Error(`Expected sidebar slot 0 to have classes bank-slot-row + active, got "${slotList.children[0].className}"`);
 }
 const docDot = elementsById.get('bank-doc-dot');
-if (!docDot.classList.contains('doc-dot') || !docDot.classList.contains('dirty')) {
-  throw new Error(`Expected big doc-dot dirty on unsaved group, got "${docDot.className}"`);
+if (!docDot.classList.contains('doc-dot') || !docDot.classList.contains('unlinked')) {
+  throw new Error(`Expected big doc-dot unlinked on unsaved group, got "${docDot.className}"`);
 }
 const synthStrip = elementsById.get('bank-synth-strip');
 const synthStripText = elementsById.get('bank-synth-strip-text');

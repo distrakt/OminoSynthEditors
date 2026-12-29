@@ -141,7 +141,7 @@ const PANE_SCOPED_IDS = new Set([
   'bank-slot-count', 'bank-doc-dot', 'bank-name-input', 'ram-group-select', 'btn-send-bank',
   'btn-fetch-bank', 'bank-synth-strip', 'bank-progress-bar', 'bank-synth-strip-text',
   'bank-progress-text', 'bank-slot-list', 'btn-clear-slot', 'btn-bank-new', 'btn-bank-open',
-  'btn-bank-save', 'btn-bank-save-as', 'btn-bank-revert', 'btn-open-browser', 'btn-bank-export-syx', 'file-open-bank',
+  'btn-bank-open-in-range', 'btn-bank-save', 'btn-bank-save-as', 'btn-bank-revert', 'btn-open-browser', 'btn-bank-export-syx', 'file-open-bank',
   'synth-grid', 'deep-drawer', 'monitor-drawer', 'sysex-byte-count', 'sysex-checksum',
   'sysex-slot-label', 'btn-copy-sysex', 'sysex-hex-preview', 'btn-clear-log', 'midi-log',
   'store-dialog', 'store-form', 'store-slot-select', 'store-bank-select', 'store-patch-select',
@@ -552,12 +552,12 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
       <div class="toolbar-right">
         <button id="btn-fetch-from" class="btn btn-secondary" title="${esc(chrome.fetchBtnTitle || `Fetch a patch from ${synthName} into the scratch patch`)}">Fetch…</button>
         <button id="btn-resend" class="btn btn-subtle" title="${esc((chrome.resendBtnTitle || `Re-send the scratch patch to ${synthName}`) + (midiApi.encodeParamMessages ? ' · Option/Alt-click to resend as individual parameter changes' : ''))}">Resend</button>
-        <button id="btn-store-origin" class="btn btn-primary" title="Save scratch patch to Group slot and store to ${esc(synthName)}">
+        <button id="btn-store-origin" class="btn btn-secondary btn-store-origin" title="Save scratch patch to Group slot and store to ${esc(synthName)}">
           <span id="store-origin-label">Store</span>
         </button>
         <button id="btn-store-to" class="btn btn-secondary" title="${esc(chrome.storeToBtnTitle || `Choose a writable slot on ${synthName}`)}">Store To…</button>
         <details class="action-menu action-menu-right" id="patch-io-menu">
-          <summary class="btn btn-subtle btn-menu-dots" title="More patch file and send actions" aria-label="More patch actions">&#8943;</summary>
+          <summary class="btn btn-subtle btn-menu-caret" title="More patch file and send actions" aria-label="More patch actions">${CHEVRON_DOWN_SVG}</summary>
           <div class="badge-menu-popover" role="menu">
             <button type="button" id="btn-import-syx" class="badge-menu-item" role="menuitem" title="Import a single or multi-patch ${esc(synthName)} .syx file into the scratch patch">Import Patch .syx…</button>
             <button type="button" id="btn-export-syx" class="badge-menu-item" role="menuitem" title="Download the current scratch patch as a .syx file">Export Patch .syx</button>
@@ -612,12 +612,17 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
             <span class="bank-count" id="bank-slot-count">0 / 0</span>
           </div>
           <div class="bank-file-row">
-            <button type="button" class="doc-dot dirty" id="bank-doc-dot" aria-label="Document save status"></button>
+            <button type="button" class="doc-dot unlinked" id="bank-doc-dot" aria-label="Document save status"></button>
             <input type="text" id="bank-name-input" class="bank-name-input unlinked" maxlength="64" placeholder="${esc(`${meta.filePrefix}-group.json`)}" aria-label="Group filename" />
             <details class="action-menu action-menu-right" id="bank-file-menu">
               <summary class="btn btn-subtle btn-file-menu" title="Patch group file actions (Open, Save, Save As, Export)" aria-label="Patch group file actions">${DISK_ICON_SVG}${CHEVRON_DOWN_SVG}</summary>
               <div class="badge-menu-popover" role="menu">
                 <button type="button" id="btn-bank-open" class="badge-menu-item" role="menuitem" title="Open a .json or .syx patch group from your music drive">Open…</button>
+                ${
+                  supportsRanges
+                    ? `<button type="button" id="btn-bank-open-in-range" class="badge-menu-item" role="menuitem" title="Open a .json or .syx patch group into the currently selected slot range (does not mark the file dirty)">Open into Current Range…</button>`
+                    : ''
+                }
                 <button type="button" id="btn-bank-save" class="badge-menu-item btn-bank-save" role="menuitem" title="Save patch group to disk">Save</button>
                 <button type="button" id="btn-bank-save-as" class="badge-menu-item" role="menuitem" title="Save a new patch group JSON file to disk">Save As…</button>
                 <button type="button" id="btn-bank-revert" class="badge-menu-item" role="menuitem" title="Discard unsaved Group and Scratch changes and reload the saved file from disk" disabled>Revert to Saved…</button>
@@ -848,6 +853,7 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
       </div>
       <div class="stash-body">
         <p class="dialog-hint" data-role="unsaved-msg"></p>
+        <p class="dialog-hint dialog-warn hidden" data-role="unsaved-note"></p>
       </div>
       <div class="modal-footer-stack">
         <div class="modal-footer-check hidden" data-role="unsaved-check-row">

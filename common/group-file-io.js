@@ -35,6 +35,7 @@ export function createGroupFileIO(config) {
     guardUnsavedGroup = null,
     confirmRevertFile = null,
     isScratchDirty = () => false,
+    countUnsyncedSlots = () => 0,
     beforeSave = null,
     onAfterSave = null,
     onBankLoaded,
@@ -52,11 +53,19 @@ export function createGroupFileIO(config) {
     const dot = elements.docDot;
     const nameInput = elements.docNameInput;
     if (dot && nameInput) {
-      const savedInSync = Boolean(state.activeFileName) && !state.fileDirty;
       const linked = Boolean(state.activeFileName);
-      dot.className = `doc-dot ${savedInSync ? 'saved' : 'dirty'}`;
+      const savedInSync = linked && !state.fileDirty;
+      const unlinkedVolatile = !linked && Boolean(state.fileDirty) && countUnsyncedSlots() > 0;
+      const dotState = savedInSync
+        ? 'saved'
+        : linked
+          ? 'dirty'
+          : unlinkedVolatile
+            ? 'unlinked-dirty'
+            : 'unlinked';
+      dot.className = `doc-dot ${dotState}`;
       if (dot.tagName === 'BUTTON') dot.disabled = savedInSync;
-      elements.btnBankSave?.classList.toggle('needs-save', !savedInSync);
+      elements.btnBankSave?.classList.toggle('needs-save', linked ? Boolean(state.fileDirty) : unlinkedVolatile);
       nameInput.classList.toggle('unlinked', !linked);
       if (document.activeElement !== nameInput) {
         const bank = getWorkingBank();
@@ -68,7 +77,9 @@ export function createGroupFileIO(config) {
         ? `Saved in sync with ${state.activeFileName} (use Save As… to inspect folder)`
         : linked
           ? `Unsaved changes — click red dot or use file menu to update ${state.activeFileName}`
-          : 'Not yet saved to disk — edit filename and click red dot to Save or use file menu.';
+          : unlinkedVolatile
+            ? 'Not saved to disk or synth — edit filename and click grey dot to Save or use file menu.'
+            : 'Not yet saved to disk — edit filename and click grey dot to Save or use file menu.';
       nameInput.title = tip;
       dot.title = tip;
       return;
@@ -137,7 +148,9 @@ export function createGroupFileIO(config) {
     updateStatus();
   }
 
-  async function openFromFile(file, handle = null, { skipGuard = false } = {}) {
+  let pendingOpenKeepRange = false;
+
+  async function openFromFile(file, handle = null, { skipGuard = false, keepCurrentRange = false } = {}) {
     if (!file) return false;
     if (!skipGuard && guardUnsavedChanges && !(await guardUnsavedChanges('open another group'))) {
       return false;
@@ -159,13 +172,18 @@ export function createGroupFileIO(config) {
         bank = parseBankJson(await file.text());
       }
 
+      if (keepCurrentRange) {
+        const curGroupId = getWorkingBank()?.groupId;
+        if (curGroupId !== undefined) bank.groupId = curGroupId;
+      }
+
       const linkedHandle = isSyx ? null : handle;
       if (handle) state.lastDirHandle = handle;
       state.activeFileHandle = linkedHandle;
       state.activeFileName = linkedHandle ? file.name : '';
       state.fileDirty = false;
       await saveRememberedFileHandle?.(linkedHandle);
-      onBankLoaded?.(bank, { isSyx, fileName: file.name, handle: linkedHandle });
+      onBankLoaded?.(bank, { isSyx, fileName: file.name, handle: linkedHandle, keepCurrentRange });
       updateStatus();
       return true;
     } catch (err) {
@@ -174,7 +192,7 @@ export function createGroupFileIO(config) {
     }
   }
 
-  async function openFromDisk() {
+  async function openFromDisk({ keepCurrentRange = false } = {}) {
     if (guardUnsavedChanges && !(await guardUnsavedChanges('open another group'))) return;
     if (guardUnsavedGroup && !(await guardUnsavedGroup('open another group'))) return;
     if (supportsFileSystemAccess()) {
@@ -184,11 +202,15 @@ export function createGroupFileIO(config) {
           state.activeFileHandle || state.lastDirHandle || null
         );
         if (handle) state.lastDirHandle = handle;
-        await openFromFile(file, /\.(syx|bin)$/i.test(file.name) ? null : handle, { skipGuard: true });
+        await openFromFile(file, /\.(syx|bin)$/i.test(file.name) ? null : handle, {
+          skipGuard: true,
+          keepCurrentRange,
+        });
       } catch (err) {
         if (err.name !== 'AbortError') setActionStatus(`Open failed: ${err.message}`, 'error');
       }
     } else {
+      pendingOpenKeepRange = keepCurrentRange;
       elements.fileOpenBank?.click();
     }
   }
@@ -290,11 +312,16 @@ export function createGroupFileIO(config) {
   }
 
   function bind() {
-    elements.btnBankOpen?.addEventListener('click', openFromDisk);
+    elements.btnBankOpen?.addEventListener('click', () => openFromDisk({ keepCurrentRange: false }));
+    elements.btnBankOpenInRange?.addEventListener('click', () =>
+      openFromDisk({ keepCurrentRange: true })
+    );
     elements.fileOpenBank?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
       e.target.value = '';
-      if (f) openFromFile(f, null, { skipGuard: true });
+      const keep = pendingOpenKeepRange;
+      pendingOpenKeepRange = false;
+      if (f) openFromFile(f, null, { skipGuard: true, keepCurrentRange: keep });
     });
     elements.btnBankSave?.addEventListener('click', () => save(false));
     elements.btnBankSaveAs?.addEventListener('click', () => save(true));
