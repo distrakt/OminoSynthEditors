@@ -68,6 +68,7 @@ export function createKeyboardController({
 }) {
   const activeNotes = new Map();
   let auditionActive = false;
+  let auditionBtn = null;
 
   function hasActiveNotes() {
     return activeNotes.size > 0 || auditionActive;
@@ -106,10 +107,11 @@ export function createKeyboardController({
     updateDisplay();
   }
 
-  function noteOnC4() {
+  function noteOnC4(btn = btnTestNote) {
     if (auditionActive || !ensureMidiOut()) return;
     auditionActive = true;
-    btnTestNote.classList.add('active');
+    auditionBtn = btn || btnTestNote;
+    auditionBtn?.classList.add('active');
     const ch = getChannel();
     sendRawMidi([0x90 | (ch - 1), 60, 0x64], `Note On C4 (60) Ch ${ch}`);
     onNotePlayed?.(60, 0x64);
@@ -119,7 +121,8 @@ export function createKeyboardController({
   function noteOffC4() {
     if (!auditionActive) return;
     auditionActive = false;
-    btnTestNote.classList.remove('active');
+    auditionBtn?.classList.remove('active');
+    auditionBtn = null;
     onNotePlayed?.(60, 0);
     onActiveChange?.(hasActiveNotes());
     if (!hasMidiOut()) return;
@@ -244,5 +247,5 @@ export function createKeyboardController({
     });
   }
 
-  return { bind, updateDisplay, releaseAll, shiftOctave, hasActiveNotes };
+  return { bind, updateDisplay, releaseAll, shiftOctave, hasActiveNotes, noteOnC4, noteOffC4 };
 }

@@ -83,8 +83,7 @@ const store = createBankStore({
   jsonSlotsError: 'Not a valid Pro-800 patch group JSON file (missing "slots" array)',
   ranges: RAM_GROUPS,
   seedTemplates: ['saw', 'brass', 'pad'],
-  defaultOrigin: { kind: 'init', slot: null, label: 'Init 1-Osc Saw' },
-  syxExportEmptyMode: 'sentinel',
+  defaultOrigin: { kind: 'init', slot: null, label: '/saw' },
   slotToHardwareAddress: (groupId, slotIdx) => {
     const g = RAM_GROUPS[Math.max(0, Math.min(RAM_GROUPS.length - 1, Number(groupId) || 0))];
     const patchNum = g.start + slotIdx;
@@ -92,9 +91,6 @@ const store = createBankStore({
     return { bank: g.bank, patchNum, fullSlot, code: formatSlotCode(fullSlot) };
   },
   isEmptySlotPatch: (src, patch) => isEmptySentinelName(src?.name) || isEmptySentinelName(patch?.name),
-  prepareEmptySysExPatch: (patch) => {
-    patch.name = EMPTY_SENTINEL_NAME;
-  },
   createInitPatch,
   clonePatch,
   encodeSlotSysEx: (patch, addr) => encodePatchSysEx(patch, Math.min(MAX_USER_SLOT, addr.fullSlot)),

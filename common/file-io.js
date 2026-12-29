@@ -88,7 +88,9 @@ export function createHandleStore(dbName, storeName = 'handles', activeKey = 'ac
   };
 }
 
-export async function writeTextToHandle(handle, text) {
+const GROUP_PICKER_ID = 'webmidi-editors-groups';
+
+export async function writeBytesToHandle(handle, data) {
   const perm = await handle.queryPermission({ mode: 'readwrite' });
   if (perm !== 'granted') {
     const nextPerm = await handle.requestPermission({ mode: 'readwrite' });
@@ -97,12 +99,30 @@ export async function writeTextToHandle(handle, text) {
     }
   }
   const writable = await handle.createWritable();
-  await writable.write(text);
+  await writable.write(data);
   await writable.close();
 }
 
-export async function pickOpenBankFile(description = 'Synth Bank (.json) or SysEx (.syx)') {
-  const [handle] = await window.showOpenFilePicker({
+export async function writeTextToHandle(handle, text) {
+  return writeBytesToHandle(handle, text);
+}
+
+export async function readFileFromHandle(handle) {
+  if (typeof handle.queryPermission === 'function') {
+    const perm = await handle.queryPermission({ mode: 'read' });
+    if (perm !== 'granted' && typeof handle.requestPermission === 'function') {
+      const nextPerm = await handle.requestPermission({ mode: 'read' });
+      if (nextPerm !== 'granted') {
+        throw new Error('Read permission denied for file');
+      }
+    }
+  }
+  return handle.getFile();
+}
+
+export async function pickOpenBankFile(description = 'Synth Bank (.json) or SysEx (.syx)', startIn = null) {
+  const opts = {
+    id: GROUP_PICKER_ID,
     multiple: false,
     types: [
       {
@@ -113,18 +133,51 @@ export async function pickOpenBankFile(description = 'Synth Bank (.json) or SysE
         },
       },
     ],
-  });
+  };
+  let handle;
+  if (startIn) {
+    try {
+      [handle] = await window.showOpenFilePicker({ ...opts, startIn });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+  if (!handle) {
+    [handle] = await window.showOpenFilePicker(opts);
+  }
   const file = await handle.getFile();
   return { handle, file };
 }
 
 export async function pickSaveBankFile(suggestedName, description = 'Synth Bank JSON (.json)', startIn = null) {
   const opts = {
+    id: GROUP_PICKER_ID,
     suggestedName,
     types: [
       {
         description,
         accept: { 'application/json': ['.json'] },
+      },
+    ],
+  };
+  if (startIn) {
+    try {
+      return await window.showSaveFilePicker({ ...opts, startIn });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+  return window.showSaveFilePicker(opts);
+}
+
+export async function pickSaveSyxFile(suggestedName, description = 'MIDI SysEx (.syx)', startIn = null) {
+  const opts = {
+    id: GROUP_PICKER_ID,
+    suggestedName,
+    types: [
+      {
+        description,
+        accept: { 'application/octet-stream': ['.syx'] },
       },
     ],
   };

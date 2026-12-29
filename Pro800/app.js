@@ -318,7 +318,6 @@ const engine = createEditorEngine({
     syxInvalidMessage: 'No valid Pro-800 SysEx patches found in file',
     auditionTooltip: 'Send directly to Pro-800 live slot D99 without modifying your working bank',
     sysexCopyLabel: '210-byte Pro-800 SysEx hex',
-    clearSlotHint: 'store /empty on Pro-800',
   },
 
   chrome: {
@@ -327,8 +326,6 @@ const engine = createEditorEngine({
     brandAccent: 'PRO-800',
     subtitle: '8-Voice Analog Synthesizer · Web MIDI Voice & Patch Group Editor',
     fwBadgeText: 'FW 1.4.4+',
-    midiInTitle: 'Connect to Pro-800 MIDI OUT (for Fetch & Follow Knobs)',
-    midiOutTitle: 'Connect to Pro-800 MIDI IN',
     midiChannelTitle: 'Pro-800 MIDI Channel (defaults to Channel 1)',
     initialLedDigits: 'A00',
     originTitle: 'Where the current scratch patch was loaded from (uses synth slot D99 for live editing; user slots only change when you Store)',
@@ -336,15 +333,7 @@ const engine = createEditorEngine({
     fetchBtnTitle: 'Fetch any patch (A00–D99) from Pro-800 into the scratch patch',
     resendBtnTitle: 'Re-send the scratch patch to Pro-800 (uses scratch slot D99)',
     storeToBtnTitle: 'Choose any writable user slot (A00–D98; D99 is used for the scratch patch)',
-    followKnobsTitle: 'Animate sliders live when turning physical Pro-800 knobs (requires MIDI CC Tx on Pro-800)',
-    importSyxTitle: 'Import a single or multi-patch Pro-800 .syx file into the scratch patch',
     initialStatusText: 'Ready · Live editing active (D99 scratch)',
-    sidebarAriaLabel: 'Pro-800 Patch Group Manager',
-    eyebrow: 'PATCH GROUP (20 SLOTS)',
-    filenamePlaceholder: 'pro800-a00-a19.json',
-    rangeSelectTitle: 'Switch to a Pro-800 range (A00–D98; D99 reserved for Scratch) and fetch its patches',
-    storeBankTitle: 'Store all slots to the current range on Pro-800 (Option-click to Store Group To… a different range)',
-    fetchBankTitle: 'Fetch all slots in the current range from Pro-800',
     monitor: {
       byteCountText: '210 bytes (FW 1.4.4+ / 0x6F)',
       headerHtml: 'Scratch Patch SysEx Dump (Reserved Live Slot <code>D99</code> &middot; <code>78 0F 03</code>)',
@@ -363,8 +352,8 @@ const engine = createEditorEngine({
       hintHtml: 'Requires Pro-800 <strong>Firmware 1.4.4+</strong>. Up to 16 ASCII characters are stored on hardware (full 40-char name is kept in your group JSON). Slot <strong>D99</strong> is reserved for live Scratchpad.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all slots in this patch group to any Pro-800 user range (A00–D98).',
-      hintHtml: 'Overwrites the chosen range on Pro-800 (empty slots are stored as <code>/empty</code>). Slot <strong>D99</strong> remains reserved for live Scratchpad.',
+      subtitle: 'Write all slots in this patch group to a Pro-800 slot range (A00–D98).',
+      hintHtml: 'Overwrites the chosen slot range on Pro-800. Slot <strong>D99</strong> remains reserved for the live scratch patch.',
     },
     fetchDialog: {
       title: 'Fetch from Pro-800',
@@ -380,7 +369,6 @@ const engine = createEditorEngine({
       selectOnlyLabel: 'Select on Pro-800',
       selectOnlyTitle: 'Send Bank Select + Program Change on Pro-800 without changing Scratch',
     },
-    archiveBrowserSubtitle: 'Audition old patches straight into reserved live slot D99 or pull favorites into your active patch group.',
     setupGuide: {
       title: 'Behringer PRO-800 — Front-Panel Setup',
       intro: 'Check these settings on your PRO-800 for smooth SysEx and live CC editing:',
@@ -525,10 +513,9 @@ const engine = createEditorEngine({
     clone: clonePatch,
     isModified: (patch, cleanPatch) => JSON.stringify(patch) !== JSON.stringify(cleanPatch),
     setName: (patch, name) => { patch.name = name; },
-    isEmptyName: isEmptySentinelName,
-    prepareHardwarePatch: (patch, { isEmpty, name }) => {
+    prepareHardwarePatch: (patch, { name }) => {
       const p = clonePatch(patch);
-      p.name = isEmpty ? EMPTY_SENTINEL_NAME : name || p.name;
+      p.name = name || p.name;
       return p;
     },
     encodeSingleSyx: (patch) => {
@@ -589,27 +576,32 @@ const engine = createEditorEngine({
   initTemplates: [
     {
       buttonId: 'btn-init-saw',
-      buttonLabel: 'Init 1-Osc Saw',
-      label: 'Init 1-Osc Saw',
-      title: 'Simple 1-Oscillator Sawtooth init (VCO B muted)',
+      label: 'Saw',
+      title: 'Simple 1-Oscillator Sawtooth (VCO B muted) (/saw)',
       create: () => createInitPatch('saw'),
-      statusMsg: 'Loaded Init 1-Osc Saw into Scratch & D99',
+      statusMsg: 'Loaded /saw into Scratch & D99',
     },
     {
       buttonId: 'btn-init-brass',
-      buttonLabel: 'Init Brass',
-      label: 'Init P600 Brass',
-      title: 'Detuned 2-oscillator Prophet-600 Brass template',
+      label: 'Brass',
+      title: 'Detuned 2-oscillator Prophet-600 Brass (/brass)',
       create: () => createInitPatch('brass'),
-      statusMsg: 'Loaded Init P600 Brass into Scratch & D99',
+      statusMsg: 'Loaded /brass into Scratch & D99',
     },
     {
       buttonId: 'btn-init-pad',
-      buttonLabel: 'Init Warm Pad',
-      label: 'Init Warm Pad',
-      title: 'Lush dual-PWM Pad template',
+      label: 'Pad',
+      title: 'Lush dual-PWM Pad (/pad)',
       create: () => createInitPatch('pad'),
-      statusMsg: 'Loaded Init Warm Pad into Scratch & D99',
+      statusMsg: 'Loaded /pad into Scratch & D99',
+    },
+    {
+      id: 'silent',
+      buttonId: 'btn-init-silent',
+      label: 'Silent',
+      title: 'Muted placeholder patch (/silent)',
+      create: () => createInitPatch('silent'),
+      statusMsg: 'Loaded /silent into Scratch & D99',
     },
   ],
 
@@ -677,7 +669,6 @@ const engine = createEditorEngine({
 
   midi: {
     groupStoreDelayMs: 75,
-    groupStoreIncludeEmpty: true,
     groupFetchTimeoutMs: 1500,
     groupFetchDelayMs: 30,
 
@@ -769,7 +760,7 @@ const engine = createEditorEngine({
 
     extractFetchedSlot: (decoded, addr) => {
       if (decoded?.empty || isEmptySentinelName(decoded?.patch?.name)) {
-        return { empty: true };
+        return { empty: false, patch: createInitPatch('silent'), name: '/silent' };
       }
       const name = decoded.patch.name || `Patch ${addr.code}`;
       return { empty: false, patch: decoded.patch, name };
@@ -806,7 +797,7 @@ const engine = createEditorEngine({
           const isSentinelEmpty = isEmptySentinelName(decoded.patch.name);
 
           if (isSentinelEmpty) {
-            decoded.patch.name = '';
+            decoded.patch = createInitPatch('silent');
           } else {
             const groupIdx = memory.addressing.addressToGroupSlotKey(ctx.state.workingBank, { id: decoded.slot });
             const existingName = groupIdx !== null ? ctx.state.workingBank.slots[groupIdx]?.name : '';
@@ -814,12 +805,12 @@ const engine = createEditorEngine({
           }
 
           const displayName = isSentinelEmpty
-            ? '(Empty)'
+            ? '/silent'
             : decoded.patch.name || (isScratch ? 'Live Scratch' : `Patch ${code}`);
 
           ctx.logMidi(
             'rx',
-            `Received ${code} "${isSentinelEmpty ? EMPTY_SENTINEL_NAME : displayName}" (fmt 0x${decoded.formatVersion.toString(16).toUpperCase()})`,
+            `Received ${code} "${displayName}" (fmt 0x${decoded.formatVersion.toString(16).toUpperCase()})`,
             data
           );
 
@@ -833,9 +824,7 @@ const engine = createEditorEngine({
             isLiveSlot: isScratch,
             statusMsg: isScratch
               ? `Fetched live Scratch D99 ("${displayName}")`
-              : isSentinelEmpty
-                ? `Fetched ${code} (/empty) into Scratch & D99`
-                : `Fetched ${code} ("${displayName}") into Scratch & D99`,
+              : `Fetched ${code} ("${displayName}") into Scratch & D99`,
           });
           return true;
         }
@@ -850,11 +839,25 @@ const engine = createEditorEngine({
         if (emptyResp) {
           const slotNum = emptyResp.slot ?? pendingFetchSlot;
           const code = typeof slotNum === 'number' ? formatSlotCode(slotNum) : 'slot';
-          ctx.logMidi('rx', `Empty/unwritten ${code} (${emptyResp.reason})`, data);
+          ctx.logMidi('rx', `Empty/unwritten ${code} (${emptyResp.reason}) -> /silent`, data);
           if (ctx.resolveGroupFetch(emptyResp)) return true;
           ctx.clearPendingFetchTimer();
           pendingFetchSlot = null;
-          ctx.setActionStatus(`Pro-800 ${code} is empty/unwritten in flash`, 'warn');
+          if (typeof slotNum === 'number') {
+            const silentPatch = createInitPatch('silent');
+            const isScratch = slotNum === SCRATCH_SLOT;
+            const origin = isScratch
+              ? memory.makeNonSlotOrigin('scratch', 'Fetched D99 · /silent')
+              : memory.makeSlotOrigin(slotNum, '/silent');
+            ctx.handleFetchedPatch({
+              patch: silentPatch,
+              origin,
+              isLiveSlot: isScratch,
+              statusMsg: `Fetched ${code} (empty flash -> /silent)`,
+            });
+          } else {
+            ctx.setActionStatus(`Pro-800 ${code} is empty/unwritten in flash`, 'warn');
+          }
           return true;
         }
 

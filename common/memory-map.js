@@ -317,8 +317,10 @@ export function createMemoryMap(spec) {
     const bank = ctx.state.workingBank;
     const entry = getRangeEntry(bank?.groupId ?? 0);
     if (bank?.slots) {
-      const emptyIdx = bank.slots.findIndex((s) => s?.empty);
-      if (emptyIdx >= 0 && entry.slots[emptyIdx]) return entry.slots[emptyIdx];
+      const dispIdx = bank.slots.findIndex(
+        (s) => s?.empty || /^\//.test(String(s?.name || s?.patch?.name || '').trim())
+      );
+      if (dispIdx >= 0 && entry.slots[dispIdx]) return entry.slots[dispIdx];
     }
     return entry.slots[0] || userSlots[0];
   }

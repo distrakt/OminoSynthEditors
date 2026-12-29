@@ -9,6 +9,10 @@
  * Strictly synth-agnostic: zero synth names or synth-specific conditionals.
  */
 
+const CHEVRON_DOWN_SVG = `<svg class="menu-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1.25 1.25L5 4.75l3.75-3.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const DISK_ICON_SVG = `<svg class="menu-disk-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 2.5h8.5L13.5 5v8.5h-11v-11Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 2.5v3.5h5V2.5M4.8 13.5V9.2h6.4v4.3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -132,17 +136,18 @@ const PANE_SCOPED_IDS = new Set([
   'patch-name-input', 'btn-fetch-from', 'btn-resend', 'btn-store-origin', 'store-origin-label',
   'btn-store-to', 'btn-compare-scratch', 'btn-revert-scratch', 'btn-test-note', 'chk-kbd-play',
   'kbd-led', 'kbd-oct-label', 'btn-oct-down', 'btn-oct-up', 'follow-knobs-label',
-  'chk-follow-knobs', 'follow-knobs-led', 'btn-randomize', 'btn-import-syx', 'btn-export-syx',
+  'chk-follow-knobs', 'follow-knobs-led', 'init-menu', 'btn-init-menu', 'btn-randomize', 'btn-import-syx', 'btn-export-syx',
   'file-import-syx', 'action-status', 'workspace-layout', 'bank-sidebar', 'bank-eyebrow',
   'bank-slot-count', 'bank-doc-dot', 'bank-name-input', 'ram-group-select', 'btn-send-bank',
   'btn-fetch-bank', 'bank-synth-strip', 'bank-progress-bar', 'bank-synth-strip-text',
   'bank-progress-text', 'bank-slot-list', 'btn-clear-slot', 'btn-bank-new', 'btn-bank-open',
-  'btn-bank-save', 'btn-bank-save-as', 'btn-open-browser', 'btn-bank-export-syx', 'file-open-bank',
+  'btn-bank-save', 'btn-bank-save-as', 'btn-bank-revert', 'btn-open-browser', 'btn-bank-export-syx', 'file-open-bank',
   'synth-grid', 'deep-drawer', 'monitor-drawer', 'sysex-byte-count', 'sysex-checksum',
   'sysex-slot-label', 'btn-copy-sysex', 'sysex-hex-preview', 'btn-clear-log', 'midi-log',
   'store-dialog', 'store-form', 'store-slot-select', 'store-bank-select', 'store-patch-select',
   'store-name-input', 'store-also-synth', 'btn-store-cancel', 'btn-store-submit',
-  'store-group-dialog', 'store-group-form', 'store-group-range-select', 'btn-store-group-cancel',
+  'store-group-dialog', 'store-group-form', 'store-group-range-select', 'store-group-summary',
+  'store-group-scratch-note', 'btn-store-group-cancel', 'btn-store-group-submit', 'btn-store-group-to',
   'fetch-dialog', 'btn-fetch-close', 'fetch-preset-select', 'fetch-bank-select',
   'fetch-patch-select', 'btn-fetch-select-only', 'btn-fetch-editbuf', 'btn-fetch-confirm',
   'unsaved-dialog', 'bank-browser-dialog', 'btn-close-browser', 'browser-dest-slot',
@@ -216,6 +221,7 @@ function renderSetupGuideDialogHtml(meta, chrome) {
   const synthName = meta.synthName;
   const filePrefix = meta.filePrefix || 'synth';
   const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
+  const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
   const setupGuide = chrome.setupGuide || null;
   if (!setupGuide) return '';
 
@@ -338,6 +344,7 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
   const synthName = meta.synthName;
   const filePrefix = meta.filePrefix || 'synth';
   const specFile = chrome.midiSpecFile || `${filePrefix}MidiImplementation.html`;
+  const supportsFollowKnobs = Boolean(meta.supportsFollowKnobs);
   const fwHtml = chrome.fwBadgeText
     ? ` &middot; <span id="fw-label">${esc(chrome.fwBadgeText)}</span>`
     : '';
@@ -363,7 +370,7 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
         <details class="badge-menu" id="brand-badge-menu">
           <summary class="badge-menu-trigger" title="${esc(synthName)} links (All Editors, Synth Setup, MIDI Spec)">
             <span class="brand-badge" aria-hidden="true">${esc(chrome.brandBadge)}</span>
-            <span class="badge-caret" aria-hidden="true">&#9662;</span>
+            <span class="badge-caret" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
           </summary>
           <div class="badge-menu-popover" role="menu">
             <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
@@ -384,14 +391,14 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
       <div class="midi-bar">
         <div class="control-group">
           <label class="midi-port-label" for="midi-kbd-in"><span id="led-midi-kbd" class="midi-activity-led" aria-hidden="true"></span>Keyboard</label>
-          <select id="midi-kbd-in" title="${esc(chrome.midiKbdTitle || `External MIDI keyboard controller — forwards performance messages to ${synthName} on the selected channel`)}">
+          <select id="midi-kbd-in" title="External MIDI keyboard controller — forwards performance messages to ${esc(synthName)} on the selected channel">
             <option value="">— No Keyboard —</option>
           </select>
         </div>
 
         <div class="control-group">
           <label class="midi-port-label" for="midi-in"><span id="led-midi-in" class="midi-activity-led" aria-hidden="true"></span>From Synth</label>
-          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT`)}">
+          <select id="midi-in" title="${esc(chrome.midiInTitle || `Connect to ${synthName} MIDI OUT (${supportsFollowKnobs ? 'for Fetch & Follow Knobs' : 'for Fetch'})`)}">
             <option value="">— No Synth Input —</option>
           </select>
         </div>
@@ -439,24 +446,44 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
     .join('\n');
 
   const followKnobsHtml = supportsFollowKnobs
-    ? `<label class="kbd-toggle" id="follow-knobs-label" for="chk-follow-knobs" title="${esc(chrome.followKnobsTitle || `Animate sliders live when turning knobs on ${synthName}`)}">
+    ? `<label class="kbd-toggle" id="follow-knobs-label" for="chk-follow-knobs" title="Animate sliders live when turning knobs on ${esc(synthName)}">
         <input type="checkbox" id="chk-follow-knobs" checked />
         <span class="kbd-led" id="follow-knobs-led"></span>
         <span>Follow Knobs</span>
       </label>`
     : '';
 
-  const initButtonsHtml = initTemplates
-    .map(
-      (t) =>
-        `<button id="${esc(t.buttonId)}" class="btn btn-mini" title="${esc(t.title || `Load ${t.label} into the scratch patch`)}">${esc(t.buttonLabel || t.label)}</button>`
-    )
-    .join('\n');
+  const isSilentTmpl = (t) =>
+    t?.id === 'silent' || /^\/?silent$/i.test(String(t?.label || t?.buttonLabel || '').trim());
+  const regularInits = initTemplates.filter((t) => !isSilentTmpl(t));
+  const silentInit = initTemplates.find((t) => isSilentTmpl(t)) || null;
+  const renderInitItem = (t) => {
+    const displayLbl = t.buttonLabel || t.label;
+    return `<button type="button" id="${esc(t.buttonId)}" class="badge-menu-item init-menu-item" role="menuitem" title="${esc(t.title || `Load /${String(displayLbl).toLowerCase()} into the scratch patch`)}">${esc(displayLbl)}</button>`;
+  };
+  const initMenuItemsHtml = [
+    ...regularInits.map(renderInitItem),
+    ...(silentInit
+      ? [
+          ...(regularInits.length > 0 ? ['<div class="badge-menu-divider" role="separator"></div>'] : []),
+          renderInitItem(silentInit),
+        ]
+      : []),
+  ].join('\n');
+  const initButtonsHtml =
+    initTemplates.length > 0
+      ? `<details class="action-menu action-menu-right" id="init-menu">
+          <summary id="btn-init-menu" class="btn btn-mini btn-init-menu" title="Load an Init template into the scratch patch (Option/Alt-click an item to skip replace warning)" aria-label="Init templates"><span>Init</span>${CHEVRON_DOWN_SVG}</summary>
+          <div class="badge-menu-popover" role="menu">
+            ${initMenuItemsHtml}
+          </div>
+        </details>`
+      : '';
 
   const rangeRowHtml = supportsRanges
     ? `<div class="bank-range-row">
         <label for="ram-group-select">Range</label>
-        <select id="ram-group-select" title="${esc(chrome.rangeSelectTitle || `Switch to a ${synthName} user range and fetch its patches`)}"></select>
+        <select id="ram-group-select" title="Switch to a ${esc(synthName)} slot range and fetch it into this patch group"></select>
       </div>`
     : '';
 
@@ -468,23 +495,42 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
   const deepDiveHtml = renderDeepDive(chrome.layout?.deepDive);
   const extraVoiceHtml = chrome.layout?.extraHtml || '';
 
-  const voiceColumnHtml = `<div class="editor-column">
-    <main class="synth-grid" id="synth-grid">
-      ${modulesHtml}
-    </main>
-    ${deepDiveHtml}
-    ${extraVoiceHtml}
-  </div>`;
-
   const monitorCfg = chrome.monitor || {};
   const monitorHeaderHtml =
     monitorCfg.headerHtml ||
     `Scratch Patch SysEx Dump${monitorCfg.hasChecksum ? ' &middot; Checksum <code id="sysex-checksum">--</code>' : ''}`;
 
-  const html = `<!-- UNIFIED SCRATCH & STORE TOOLBAR -->
+  const resendParamsMenuItemHtml = midiApi.encodeParamMessages
+    ? `<div class="badge-menu-divider" role="separator"></div>
+            <button type="button" id="btn-resend-params" class="badge-menu-item" role="menuitem" title="Re-send the scratch patch as individual live parameter messages (same as Option/Alt-clicking Resend)">Resend as Individual Params</button>`
+    : '';
+
+  const fetchBankTitle = supportsRanges
+    ? `Fetch the selected ${synthName} slot range into this patch group`
+    : `Fetch slots from ${synthName} into this patch group`;
+  const storeBankTitle =
+    (supportsRanges
+      ? `Store all slots in this patch group to the selected ${synthName} slot range`
+      : `Store all slots in this patch group to ${synthName}`) + ' · Option/Alt-click to store immediately';
+
+  const synthMoreMenuHtml = `<details class="action-menu action-menu-right" id="bank-synth-menu">
+            <summary class="btn btn-subtle btn-menu-caret" title="More synth group actions" aria-label="More synth group actions">${CHEVRON_DOWN_SVG}</summary>
+            <div class="badge-menu-popover" role="menu">
+              ${
+                supportsRanges
+                  ? `<button type="button" id="btn-store-group-to" class="badge-menu-item" role="menuitem" title="Store this patch group to a different ${esc(synthName)} slot range">Store Group To…</button>
+              <div class="badge-menu-divider" role="separator"></div>`
+                  : ''
+              }
+              <button type="button" id="btn-clear-slot" class="badge-menu-item badge-menu-danger" role="menuitem" title="Replace highlighted sidebar slot with /silent">Clear Slot…</button>
+            </div>
+          </details>`;
+
+  const voiceColumnHtml = `<div class="editor-column">
+    <!-- UNIFIED SCRATCH & STORE TOOLBAR -->
     <section class="toolbar" aria-label="Scratch Buffer and Store Controls">
       <div class="toolbar-left">
-        <button id="btn-toggle-sidebar" class="btn btn-subtle" title="Show/hide Patch Group sidebar" aria-pressed="true">&#9776; Group</button>
+        <button id="btn-toggle-sidebar" class="btn btn-subtle btn-sidebar-sweep" title="Show/hide Patch Group sidebar" aria-label="Show/hide Patch Group sidebar" aria-pressed="true"><span class="sweep-tri" aria-hidden="true">&#9666;</span></button>
 
         <div class="led-display" aria-live="polite">
           <span class="led-digits" id="led-preset-num">${esc(chrome.initialLedDigits || '---')}</span>
@@ -501,16 +547,24 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
           <label for="${esc(nameInputId)}">${esc(chrome.patchNameLabel || 'Patch Name')}</label>
           <input type="text" id="${esc(nameInputId)}" class="patch-name-input" maxlength="40" placeholder="Untitled" title="${esc(chrome.patchNameTitle || 'Patch name')}" />
         </div>
-
-        <button id="btn-fetch-from" class="btn btn-secondary" title="${esc(chrome.fetchBtnTitle || `Fetch a patch from ${synthName} into the scratch patch`)}">Fetch…</button>
       </div>
 
       <div class="toolbar-right">
+        <button id="btn-fetch-from" class="btn btn-secondary" title="${esc(chrome.fetchBtnTitle || `Fetch a patch from ${synthName} into the scratch patch`)}">Fetch…</button>
         <button id="btn-resend" class="btn btn-subtle" title="${esc((chrome.resendBtnTitle || `Re-send the scratch patch to ${synthName}`) + (midiApi.encodeParamMessages ? ' · Option/Alt-click to resend as individual parameter changes' : ''))}">Resend</button>
         <button id="btn-store-origin" class="btn btn-primary" title="Save scratch patch to Group slot and store to ${esc(synthName)}">
           <span id="store-origin-label">Store</span>
         </button>
         <button id="btn-store-to" class="btn btn-secondary" title="${esc(chrome.storeToBtnTitle || `Choose a writable slot on ${synthName}`)}">Store To…</button>
+        <details class="action-menu action-menu-right" id="patch-io-menu">
+          <summary class="btn btn-subtle btn-menu-dots" title="More patch file and send actions" aria-label="More patch actions">&#8943;</summary>
+          <div class="badge-menu-popover" role="menu">
+            <button type="button" id="btn-import-syx" class="badge-menu-item" role="menuitem" title="Import a single or multi-patch ${esc(synthName)} .syx file into the scratch patch">Import Patch .syx…</button>
+            <button type="button" id="btn-export-syx" class="badge-menu-item" role="menuitem" title="Download the current scratch patch as a .syx file">Export Patch .syx</button>
+            ${resendParamsMenuItemHtml}
+          </div>
+        </details>
+        <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
       </div>
     </section>
 
@@ -518,9 +572,9 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
     <section class="utility-strip" aria-label="Patch Utilities">
       <div class="utility-group">
         <button id="btn-compare-scratch" class="btn btn-mini btn-compare" title="A/B compare your edits against the loaded original patch (locks panel while comparing)" disabled>Compare</button>
-        <button id="btn-revert-scratch" class="btn btn-mini" title="Discard unsaved edits to the scratch patch and revert to the loaded patch" disabled>Revert</button>
+        <button id="btn-revert-scratch" class="btn btn-mini btn-revert" title="Discard unsaved edits to the scratch patch and revert to the loaded patch" disabled>Revert</button>
         ${extraUtilityHtml}
-        <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on ${esc(synthName)}">&#9834; Audition C4</button>
+        <button id="btn-test-note" class="btn btn-mini btn-audition" title="Hold or click to play Middle C (C4) on ${esc(synthName)}">&#9834;</button>
         <div class="kbd-controls">
           <label class="kbd-toggle" for="chk-kbd-play" title="Play notes with computer keyboard (/;p0...1 right-to-left). [ / ] shifts octave, Esc = All Notes Off">
             <input type="checkbox" id="chk-kbd-play" checked />
@@ -536,18 +590,22 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
 
       <div class="utility-group">
         ${initButtonsHtml}
-        <button id="btn-randomize" class="btn btn-mini" title="${esc(chrome.randomizeTitle || 'Generate a musical random patch into the scratch patch')}">Randomize</button>
-        <button id="btn-import-syx" class="btn btn-mini" title="${esc(chrome.importSyxTitle || `Import a single or multi-patch ${synthName} .syx file`)}">Import .syx</button>
-        <button id="btn-export-syx" class="btn btn-mini" title="Download the current scratch patch as a .syx file">Export .syx</button>
-        <input type="file" id="file-import-syx" accept=".syx,.bin,application/octet-stream" class="hidden" />
+        <button id="btn-randomize" class="btn btn-mini" title="${esc(chrome.randomizeTitle || 'Generate a musical random patch (/random) into the scratch patch · Option/Alt-click to skip replace warning')}">Randomize</button>
       </div>
 
       <div class="toast-slot" id="action-status" aria-live="polite">${esc(chrome.initialStatusText || 'Ready · Live editing active')}</div>
     </section>
 
-    <!-- MAIN WORKSPACE (PATCH GROUP SIDEBAR + VOICE PANEL) -->
+    <main class="synth-grid" id="synth-grid">
+      ${modulesHtml}
+    </main>
+    ${deepDiveHtml}
+    ${extraVoiceHtml}
+  </div>`;
+
+  const html = `<!-- MAIN WORKSPACE (PATCH GROUP SIDEBAR + VOICE PANEL) -->
     <div class="workspace-layout" id="workspace-layout">
-      <aside class="bank-sidebar" id="bank-sidebar" aria-label="${esc(chrome.sidebarAriaLabel || 'Patch Group Manager')}">
+      <aside class="bank-sidebar" id="bank-sidebar" aria-label="Patch Group Manager">
         <div class="bank-header">
           <div class="bank-title-row">
             <span class="bank-eyebrow" id="bank-eyebrow">${esc(chrome.eyebrow || 'PATCH GROUP')}</span>
@@ -555,20 +613,32 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
           </div>
           <div class="bank-file-row">
             <button type="button" class="doc-dot dirty" id="bank-doc-dot" aria-label="Document save status"></button>
-            <input type="text" id="bank-name-input" class="bank-name-input unlinked" maxlength="64" placeholder="${esc(chrome.filenamePlaceholder || `${meta.filePrefix}-group.json`)}" aria-label="Group filename" />
+            <input type="text" id="bank-name-input" class="bank-name-input unlinked" maxlength="64" placeholder="${esc(`${meta.filePrefix}-group.json`)}" aria-label="Group filename" />
+            <details class="action-menu action-menu-right" id="bank-file-menu">
+              <summary class="btn btn-subtle btn-file-menu" title="Patch group file actions (Open, Save, Save As, Export)" aria-label="Patch group file actions">${DISK_ICON_SVG}${CHEVRON_DOWN_SVG}</summary>
+              <div class="badge-menu-popover" role="menu">
+                <button type="button" id="btn-bank-open" class="badge-menu-item" role="menuitem" title="Open a .json or .syx patch group from your music drive">Open…</button>
+                <button type="button" id="btn-bank-save" class="badge-menu-item btn-bank-save" role="menuitem" title="Save patch group to disk">Save</button>
+                <button type="button" id="btn-bank-save-as" class="badge-menu-item" role="menuitem" title="Save a new patch group JSON file to disk">Save As…</button>
+                <button type="button" id="btn-bank-revert" class="badge-menu-item" role="menuitem" title="Discard unsaved Group and Scratch changes and reload the saved file from disk" disabled>Revert to Saved…</button>
+                <div class="badge-menu-divider" role="separator"></div>
+                <button type="button" id="btn-open-browser" class="badge-menu-item" role="menuitem" title="Open a .json or .syx group from disk to audition and pull individual patches into your active group">Pull from File…</button>
+                <button type="button" id="btn-bank-export-syx" class="badge-menu-item" role="menuitem" title="Save this patch group as a multi-patch .syx file">Save as .syx file…</button>
+                <div class="badge-menu-divider" role="separator"></div>
+                <button type="button" id="btn-bank-new" class="badge-menu-item badge-menu-danger" role="menuitem" title="Start a fresh patch group filled with /silent">New</button>
+              </div>
+            </details>
+            <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+          </div>
+        </div>
+
+        <div class="bank-synth-section">
+          <div class="bank-hw-actions">
+            <button id="btn-fetch-bank" class="btn btn-secondary" title="${esc(fetchBankTitle)}">Fetch &larr; Synth</button>
+            <button id="btn-send-bank" class="btn btn-bank-send" title="${esc(storeBankTitle)}">Store &rarr; Synth</button>
+            ${synthMoreMenuHtml}
           </div>
           ${rangeRowHtml}
-        </div>
-
-        <div class="bank-hw-actions">
-          <button id="btn-send-bank" class="btn btn-bank-send" title="${esc(chrome.storeBankTitle || `Store populated slots to ${synthName}`)}">Store &rarr; Synth</button>
-          <button id="btn-fetch-bank" class="btn btn-secondary" title="${esc(chrome.fetchBankTitle || `Fetch slots from ${synthName}`)}">Fetch &larr; Synth</button>
-        </div>
-
-        <div class="bank-synth-strip" id="bank-synth-strip" aria-live="polite">
-          <div class="bank-progress-bar" id="bank-progress-bar"></div>
-          <span class="bank-synth-strip-text" id="bank-synth-strip-text"></span>
-          <span class="bank-progress-text hidden" id="bank-progress-text">Syncing…</span>
         </div>
 
         <div class="bank-list-header" aria-hidden="true">
@@ -576,10 +646,7 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
           <span>Patch</span>
           <div class="bank-list-col-icons">
             <span class="col-icon" title="Group slot &amp; Disk file (Green = saved to disk · Green+dot = in Group slot, unsaved to disk · Red = click to save Scratch into Group slot)">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="2" y="2.5" width="12" height="8.5" rx="1.2"/>
-                <path d="M5.5 13.5h5M8 11v2.5"/>
-              </svg>
+            ${DISK_ICON_SVG}
             </span>
             <span class="col-icon" title="${esc(synthName)} slot (Green = matches ${esc(synthName)} slot · Red = click to store into ${esc(synthName)} slot)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -595,22 +662,10 @@ function renderWorkspacePaneHtml(driver, idPrefix = '') {
         <div class="bank-slot-list" id="bank-slot-list" role="listbox" aria-label="Working Slots"></div>
         ${reservedNoteHtml}
 
-        <div class="bank-slot-tools">
-          <button id="btn-clear-slot" class="btn btn-mini" title="Clear highlighted sidebar slot to empty">Clear</button>
-        </div>
-
-        <div class="bank-file-actions">
-          <div class="bank-action-row">
-            <button id="btn-bank-new" class="btn btn-mini" title="Start a fresh empty patch group">New</button>
-            <button id="btn-bank-open" class="btn btn-mini" title="Open a .json or .syx patch group from your music drive">Open…</button>
-            <button id="btn-bank-save" class="btn btn-mini btn-bank-save" title="Save patch group to disk (Cmd/Ctrl+S)">Save</button>
-            <button id="btn-bank-save-as" class="btn btn-mini" title="Save a new patch group JSON file to disk">Save As…</button>
-          </div>
-          <div class="bank-action-row">
-            <button id="btn-open-browser" class="btn btn-mini btn-archive" title="Open a .json or .syx group from disk to audition and pull individual patches into your active group">Pull from File…</button>
-            <button id="btn-bank-export-syx" class="btn btn-mini" title="${esc(chrome.exportBankSyxTitle || 'Export this patch group as a multi-patch .syx file')}">Export .syx</button>
-          </div>
-          <input type="file" id="file-open-bank" accept=".json,.syx,.bin,application/json,application/octet-stream" class="hidden" />
+        <div class="bank-synth-strip" id="bank-synth-strip" aria-live="polite">
+          <div class="bank-progress-bar" id="bank-progress-bar"></div>
+          <span class="bank-synth-strip-text" id="bank-synth-strip-text"></span>
+          <span class="bank-progress-text hidden" id="bank-progress-text">Syncing…</span>
         </div>
       </aside>
 
@@ -696,29 +751,38 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
       </div>`
     : `<button type="button" id="btn-fetch-select-only" class="btn btn-subtle" title="${esc(fetchCfg.selectOnlyTitle || `Select on ${synthName} without changing Scratch`)}">${esc(fetchCfg.selectOnlyLabel || `Select on ${synthName}`)}</button>`;
 
-  const storeGroupDialogHtml = supportsStoreToRange
-    ? `<dialog id="store-group-dialog" class="modal-dialog modal-compact">
+  const storeGroupRangeHtml = supportsStoreToRange
+    ? `<div class="control-group">
+              <label for="store-group-range-select">Destination Range</label>
+              <select id="store-group-range-select"></select>
+            </div>`
+    : '';
+
+  const storeGroupDialogHtml = `<dialog id="store-group-dialog" class="modal-dialog modal-compact">
         <form method="dialog" class="modal-shell" id="store-group-form">
           <div class="modal-header">
             <div>
-              <h2>Store Patch Group To…</h2>
-              <p class="modal-subtitle">${esc(chrome.storeGroupDialog?.subtitle || `Write all slots in this patch group to any ${synthName} user range.`)}</p>
+              <h2>Store Patch Group to ${esc(synthName)}</h2>
+              <p class="modal-subtitle">${esc(
+                chrome.storeGroupDialog?.subtitle ||
+                  (supportsStoreToRange
+                    ? `Write all slots in this patch group to a ${synthName} slot range.`
+                    : `Write all slots in this patch group to ${synthName}.`)
+              )}</p>
             </div>
           </div>
           <div class="stash-body">
-            <div class="control-group">
-              <label for="store-group-range-select">Destination Range</label>
-              <select id="store-group-range-select"></select>
-            </div>
+            ${storeGroupRangeHtml}
+            <p id="store-group-summary" class="dialog-hint"></p>
+            <p id="store-group-scratch-note" class="dialog-hint dialog-warn hidden"></p>
             ${chrome.storeGroupDialog?.hintHtml ? `<p class="dialog-hint">${chrome.storeGroupDialog.hintHtml}</p>` : ''}
           </div>
           <div class="modal-footer">
             <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
-            <button type="submit" class="btn btn-primary">Store Group</button>
+            <button type="submit" id="btn-store-group-submit" class="btn btn-primary">Store Group</button>
           </div>
         </form>
-      </dialog>`
-    : '';
+      </dialog>`;
 
   const html = `<!-- STORE TO USER SLOT DIALOG -->
   <dialog id="store-dialog" class="modal-dialog modal-compact">
@@ -810,7 +874,7 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
       <div class="modal-header">
         <div>
           <h2>Pull Patches from File</h2>
-          <p class="modal-subtitle">${esc(chrome.archiveBrowserSubtitle || `Audition patches on ${synthName} or pull favorites from .json / .syx files into your active patch group.`)}</p>
+          <p class="modal-subtitle">Audition patches on ${esc(synthName)} or pull favorites from .json / .syx files into your active patch group.</p>
         </div>
         <button id="btn-close-browser" class="btn btn-subtle" aria-label="Close">Close</button>
       </div>
@@ -880,24 +944,43 @@ export function renderMultiModeChromeHtml({ shared, modes, activeModeIndex = 0 }
   ${renderSelfTestDialogHtml(shared.meta)}`;
 }
 
-function bindBadgeMenu() {
-  const badgeMenu = document.getElementById('brand-badge-menu');
-  if (!badgeMenu) return;
-  const summary = badgeMenu.querySelector?.('summary');
-  summary?.addEventListener('click', () => summary.blur?.());
-  badgeMenu.addEventListener('click', (e) => {
-    if (e.target?.closest?.('.badge-menu-item')) {
-      badgeMenu.open = false;
-    }
-  });
+function bindPopoverMenus(rootEl) {
+  const menus = Array.from(rootEl?.querySelectorAll?.('details.badge-menu, details.action-menu') || []);
+  if (menus.length === 0) {
+    const badgeMenu = document.getElementById('brand-badge-menu');
+    if (badgeMenu) menus.push(badgeMenu);
+  }
+  if (menus.length === 0) return;
+
+  for (const menu of menus) {
+    const summary = menu.querySelector?.('summary');
+    summary?.addEventListener('click', () => summary.blur?.());
+    menu.addEventListener('toggle', () => {
+      if (menu.open) {
+        for (const other of menus) {
+          if (other !== menu && other.open) other.open = false;
+        }
+      }
+    });
+    menu.addEventListener('click', (e) => {
+      if (e.target?.closest?.('.badge-menu-item')) {
+        menu.open = false;
+      }
+    });
+  }
+
   document.addEventListener('click', (e) => {
-    if (badgeMenu.open && !badgeMenu.contains?.(e.target)) {
-      badgeMenu.open = false;
+    for (const menu of menus) {
+      if (menu.open && !menu.contains?.(e.target)) {
+        menu.open = false;
+      }
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && badgeMenu.open) {
-      badgeMenu.open = false;
+    if (e.key === 'Escape') {
+      for (const menu of menus) {
+        if (menu.open) menu.open = false;
+      }
     }
   });
 }
@@ -907,7 +990,7 @@ export function mountEditorChrome(driver, rootEl = document.getElementById('edit
     throw new Error('mountEditorChrome: missing #editor-root container');
   }
   rootEl.innerHTML = renderEditorChromeHtml(driver);
-  bindBadgeMenu();
+  bindPopoverMenus(rootEl);
   return rootEl;
 }
 
@@ -916,6 +999,6 @@ export function mountMultiModeChrome(config, rootEl = document.getElementById('e
     throw new Error('mountMultiModeChrome: missing #editor-root container');
   }
   rootEl.innerHTML = renderMultiModeChromeHtml(config);
-  bindBadgeMenu();
+  bindPopoverMenus(rootEl);
   return rootEl;
 }

@@ -235,19 +235,11 @@ const singleDriver = {
     fetchBtnTitle: 'Fetch any Internal Single (A-1–D-16) from XD-5 into the scratch patch',
     resendBtnTitle: 'Re-send the scratch patch to the XD-5 borrowed Scratch slot D-16 (20H + PC 63)',
     storeToBtnTitle: 'Choose any writable Internal Single slot (A-1–D-15) to save or store the scratch patch',
-    importSyxTitle: 'Import a Kawai XD-5 Single (.syx 20H) or 64-Single Block/All dump (21H/22H) into the scratch patch',
     initialStatusText: 'Ready · Live edits via 10H + D-16 Scratch',
-    sidebarAriaLabel: 'Single Patch Group Manager',
-    eyebrow: 'PATCH GROUP (A–D)',
-    filenamePlaceholder: 'xd5-a1-16.json',
-    rangeSelectTitle: 'Switch to any Internal Single bank (Bank A–C: 16 slots; Bank D: 15 slots + D-16 Scratch)',
     reservedNote: {
       text: 'Slot D-16 reserved as live Scratch',
       title: 'XD-5 has no dedicated Edit Buffer dump (23H), so Resend, Compare, Init, Audition, and Mute edits use borrowed slot D-16 (PC 63)',
     },
-    storeBankTitle: 'Store all populated slots in this bank to XD-5 Internal memory (Option-click to Store Group To… a different bank)',
-    fetchBankTitle: 'Fetch all slots in the current bank (A–D) from XD-5',
-    exportBankSyxTitle: 'Export populated slots in this bank as concatenated 104-byte Kawai XD-5 .syx dumps',
     monitor: {
       byteCountText: '104 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (D-16 Scratch <code>20H</code> &middot; Checksum <code>s94</code> = <code id="sysex-checksum">--</code>)',
@@ -260,8 +252,8 @@ const singleDriver = {
       hintHtml: 'Ensure <strong>INT PROTECT = OFF</strong> and <strong>RCV EXCL = ON</strong> on the XD-5. Stores all 95 Single bytes losslessly and keeps the first 10 ASCII characters of the patch name.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all populated slots in this group to any XD-5 Internal bank (A–D; D-16 stays reserved as Scratch).',
-      hintHtml: 'Ensure INT PROTECT = OFF on the XD-5. Paces 20H writes cleanly across the bank.',
+      subtitle: 'Write all populated slots in this patch group to an XD-5 slot range (Bank A–D; D-16 stays reserved for Scratch).',
+      hintHtml: 'Ensure INT PROTECT = OFF on the XD-5. Paces 20H writes cleanly across the slot range.',
     },
     fetchDialog: {
       title: 'Fetch Single from XD-5',
@@ -271,7 +263,6 @@ const singleDriver = {
       selectOnlyLabel: 'Select on XD-5',
       selectOnlyTitle: 'Send Program Change (0–63) to XD-5 without changing Scratch',
     },
-    archiveBrowserSubtitle: 'Audition patches via borrowed Scratch slot D-16 or pull favorites from .json / .syx bank dumps into your active bank.',
     setupGuide: {
       title: 'Kawai XD-5 — Front-Panel Setup',
       intro: 'Check these settings in the XD-5 SYSTEM menu before editing or storing:',
@@ -457,9 +448,10 @@ const singleDriver = {
   ],
 
   initTemplates: [
-    { buttonId: 'btn-init-kick', label: 'Init Kick', title: 'Punchy Dry Kick + Sub Woofer with subtle pitch Auto-Bend', create: () => createInitPatch('kick') },
-    { buttonId: 'btn-init-snare', label: 'Init Snare', title: 'Twin-mode 7 Maple Snare + filtered White Noise', create: () => createInitPatch('snare') },
-    { buttonId: 'btn-init-perc', label: 'Init Perc', title: 'Conga Open + Wood Block percussion layer', create: () => createInitPatch('perc') },
+    { buttonId: 'btn-init-kick', label: 'Kick', title: 'Punchy Dry Kick + Sub Woofer with subtle pitch Auto-Bend (/kick)', create: () => createInitPatch('kick') },
+    { buttonId: 'btn-init-snare', label: 'Snare', title: 'Twin-mode 7 Maple Snare + filtered White Noise (/snare)', create: () => createInitPatch('snare') },
+    { buttonId: 'btn-init-perc', label: 'Perc', title: 'Conga Open + Wood Block percussion layer (/perc)', create: () => createInitPatch('perc') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder single (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

@@ -156,20 +156,20 @@ assert(slotToHardwareAddress(0, 0).code === 'A11' && slotToHardwareAddress(7, 15
 
 const grp = createEmptyBank('JP8K Test Group', 4); // Bank B B11-B28
 const groupSyx = encodeBankSysEx(grp);
-assert(groupSyx.length === 3 * PATCH_SYSEX_TOTAL_LEN, `Expected 3 populated patches = ${3 * PATCH_SYSEX_TOTAL_LEN}B, got ${groupSyx.length}`);
+assert(groupSyx.length === 16 * PATCH_SYSEX_TOTAL_LEN, `Expected full 16-slot cartridge = ${16 * PATCH_SYSEX_TOTAL_LEN}B, got ${groupSyx.length}`);
 const decGroup = decodeMultiSysEx(groupSyx);
-assert(decGroup.length === 3 && decGroup[0].patchIdx === 64, 'Multi-SysEx 2-packet decode failed');
+assert(decGroup.length === 16 && decGroup[0].patchIdx === 64, 'Multi-SysEx 2-packet decode failed');
 
 const imported = bankFromSysExPatches(decGroup, 'Imported JP8K', 4);
-assert(imported.slots[0].name === 'Init Saw' && imported.slots[1].name === 'Init SuperSaw' && imported.slots[2].name === 'Init JP Pad', 'Imported names mismatch');
+assert(imported.slots[0].name === '/saw' && imported.slots[1].name === '/supersaw' && imported.slots[2].name === '/pad' && imported.slots[3].name === '/silent', 'Imported names mismatch');
 
 const jsonStr = serializeBankJson(grp);
 const parsed = JSON.parse(jsonStr);
 assert(parsed.synth === 'roland-jp8000', 'JSON synth id mismatch');
 assert(parsed.slots[0].sysex.length === PATCH_SYSEX_TOTAL_LEN * 2, 'Packed hex length mismatch');
-assert(parsed.slots[3].empty === true && parsed.slots[3].sysex === '', 'Empty slot serialization failed');
+assert(parsed.slots[3].empty === false && parsed.slots[3].name === '/silent' && parsed.slots[3].sysex.length === PATCH_SYSEX_TOTAL_LEN * 2, '/silent slot serialization failed');
 const rtBank = parseBankJson(jsonStr);
-assert(rtBank.name === 'JP8K Test Group' && rtBank.groupId === 4 && rtBank.slots[1].name === 'Init SuperSaw', 'JSON round-trip failed');
+assert(rtBank.name === 'JP8K Test Group' && rtBank.groupId === 4 && rtBank.slots[1].name === '/supersaw', 'JSON round-trip failed');
 
 let wrongSynthRejected = false;
 try {

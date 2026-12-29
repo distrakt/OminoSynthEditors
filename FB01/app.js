@@ -508,14 +508,12 @@ const engine = createEditorEngine({
     brandAccent: 'FB-01',
     subtitle: '4-Operator 8-Algorithm FM Sound Generator · Web MIDI SysEx Editor · Untested on Hardware',
     midiInTitle: 'Connect to FB-01 MIDI OUT (required for Fetch, Handshake ACKs & lossless RAM Store)',
-    midiOutTitle: 'Connect to FB-01 MIDI IN',
     midiChannelTitle: 'FB-01 System Channel & Instrument MIDI Channel (1–16, factory default 1)',
     initialLedDigits: '1-01',
     patchNameTitle: 'Voice name (first 7 ASCII chars shown on FB-01 LCD; full name kept in your group file)',
     fetchBtnTitle: 'Fetch any RAM (1–2) or ROM (3–7) voice from FB-01, or read the active Instrument Edit Buffer',
     resendBtnTitle: "Re-send the scratch patch to the active FB-01 Instrument's Working Voice Edit Buffer (139B)",
     storeToBtnTitle: 'Choose any FB-01 RAM slot (1-01–2-48) to save in Group or store via Read-Modify-Write Bank Dump',
-    importSyxTitle: 'Import a 139B FB-01 single voice or 6,363B/6,360B 48-voice bank .syx file',
     initialStatusText: 'Ready · Inst #1 Edit Buffer',
     extraUtilityButtons: [
       {
@@ -524,13 +522,6 @@ const engine = createEditorEngine({
         title: 'Cycle live Edit Buffer target between FB-01 Instruments #1–#8 (SysEx 08H–0FH / 18H–1FH / 28H–2FH)',
       },
     ],
-    sidebarAriaLabel: '16-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (16 SLOTS)',
-    filenamePlaceholder: 'fb01-1-01-1-16.json',
-    rangeSelectTitle: 'Switch to any 16-slot FB-01 RAM range (Bank 1: 1-01–1-48, Bank 2: 2-01–2-48)',
-    storeBankTitle: 'Store populated slots to FB-01 RAM Bank via Read-Modify-Write 48-voice dump (Option-click for Store Group To…)',
-    fetchBankTitle: 'Fetch the 48-voice RAM bank from FB-01 and populate this 16-slot range',
-    exportBankSyxTitle: 'Export populated slots in this group as 139B FB-01 single-voice SysEx frames (.syx)',
     monitor: {
       byteCountText: '139 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (Instrument Working Voice <code>08H+i</code> &middot; 64B nibblized)',
@@ -544,7 +535,7 @@ const engine = createEditorEngine({
       hintHtml: 'Turn <strong>Memory Protect OFF</strong> (SYSTEM SET UP → Protect OFF) and verify the rear <strong>BATTERY</strong> switch is ON. Stores the first 7 ASCII characters on FB-01 LCD.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all populated slots in this 16-slot group to any FB-01 RAM range (Bank 1 or Bank 2).',
+      subtitle: 'Write all populated slots in this patch group to an FB-01 slot range (Bank 1 or Bank 2).',
       hintHtml: 'Performs a Read-Modify-Write 48-voice bank dump (6,363 bytes) preserving the other 32 voices in the target RAM bank.',
     },
     fetchDialog: {
@@ -557,7 +548,6 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Table 1 Voice Bank ($04) + Voice # ($05) to the active Instrument without changing Scratch',
       editBufTitle: 'Request current Working Voice Edit Buffer from the active FB-01 Instrument',
     },
-    archiveBrowserSubtitle: 'Audition voices directly into the FB-01 Instrument Edit Buffer or pull favorites from .json / 48-voice .syx bank files into your active 16-slot group.',
     setupGuide: {
       title: 'Yamaha FB-01 — Untested on Hardware & Front-Panel Setup',
       intro: 'This editor was built from the Yamaha FB-01 MIDI spec without physical hardware to test against. Back up RAM Banks 1–2 before storing, and check these settings:',
@@ -786,9 +776,10 @@ const engine = createEditorEngine({
   },
 
   initTemplates: [
-    { buttonId: 'btn-init-saw', label: 'Init Saw', title: 'Clean bright 2-op FM Sawtooth init (Alg 5, OP 4→3)', create: () => createInitPatch('saw') },
-    { buttonId: 'btn-init-ep', label: 'Init FM EP', title: 'Classic Yamaha 4-op FM Electric Piano (Alg 5: Tine + Body)', create: () => createInitPatch('ep') },
-    { buttonId: 'btn-init-brass', label: 'Init Brass', title: 'Warm detuned 4-op FM Poly Brass (Alg 5)', create: () => createInitPatch('brass') },
+    { buttonId: 'btn-init-saw', label: 'Saw', title: 'Clean bright 2-op FM Sawtooth (Alg 5, OP 4→3) (/saw)', create: () => createInitPatch('saw') },
+    { buttonId: 'btn-init-ep', label: 'FM EP', title: 'Classic Yamaha 4-op FM Electric Piano (Alg 5: Tine + Body) (/fm ep)', create: () => createInitPatch('ep') },
+    { buttonId: 'btn-init-brass', label: 'Brass', title: 'Warm detuned 4-op FM Poly Brass (Alg 5) (/brass)', create: () => createInitPatch('brass') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder voice (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

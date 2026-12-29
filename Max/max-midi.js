@@ -314,6 +314,7 @@ export const PARAMETERS = [
     section: 'filter',
     group: 'core',
     type: 'slider',
+    sliderRole: 'cutoff',
     min: 0,
     max: 127,
     bits: 7,
@@ -327,6 +328,7 @@ export const PARAMETERS = [
     section: 'filter',
     group: 'core',
     type: 'slider',
+    sliderRole: 'resonance',
     min: 0,
     max: 63,
     bits: 6,
@@ -515,6 +517,7 @@ export const PARAMETERS = [
     section: 'amplifier',
     group: 'output',
     type: 'slider',
+    sliderRole: 'level',
     min: 0,
     max: 15,
     bits: 4,
@@ -688,12 +691,15 @@ export function formatParamValue(param, val) {
  */
 export function createInitPatch(variant = 'saw') {
   const bytes = new Uint8Array(MAX_PATCH_BYTES);
-  const name = variant === 'pulse' ? 'Init Pulse' : 'Init Saw';
+  const name = variant === 'silent' ? '/silent' : variant === 'pulse' ? '/pulse' : '/saw';
   const patch = { name, bytes };
 
   // Initialize all 35 parameters cleanly (sets #19 LFO SHAPE = 0 -> Z6 = 0 Triangle)
   for (const p of PARAMETERS) {
     setParamValue(patch, p, 0);
+  }
+  if (variant === 'silent') {
+    return patch;
   }
   // Per Manual p.35 "THE BASIC SOUND": #12 SAWTOOTH = 1 (or #14 PULSE = 1 & #15 PW = 31),
   // #21 CUTOFF = 127, #30 FILTER KEYBOARD = 2 (full), #34 AMP SUSTAIN = 15, #36 VOICE VOLUME = 15

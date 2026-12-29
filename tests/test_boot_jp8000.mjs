@@ -258,13 +258,16 @@ const samplePatch = createInitPatch('supersaw');
 const [rxPkt1, rxPkt2] = encodePatchSysExPackets(samplePatch, 5, { toEditBuffer: false });
 midiInPort.onmidimessage({ data: rxPkt1 });
 midiInPort.onmidimessage({ data: rxPkt2 });
-if (elementsById.get('hw-name-input').value !== 'Init SuperSaw') {
-  throw new Error(`Expected 2-packet reassembled patch name "Init SuperSaw", got "${elementsById.get('hw-name-input').value}"`);
+if (elementsById.get('hw-name-input').value !== '/supersaw') {
+  throw new Error(`Expected 2-packet reassembled patch name "/supersaw", got "${elementsById.get('hw-name-input').value}"`);
 }
 
-// 5. Verify Compare A/B sends Packet 1 (140B) + scheduled Packet 2 (123B)
+// 5. Verify Compare A/B sends Packet 1 (140B) + scheduled Packet 2 (123B) and slider edit strips leading '/'
 cutoffSlider.value = '40';
 cutoffSlider.dispatchEvent({ type: 'change' });
+if (elementsById.get('hw-name-input').value !== 'supersaw') {
+  throw new Error(`Expected slider edit to strip '/' ("/supersaw" -> "supersaw"), got "${elementsById.get('hw-name-input').value}"`);
+}
 const btnCompare = elementsById.get('btn-compare-scratch');
 if (btnCompare.disabled) throw new Error('Compare button should be enabled after edit');
 const sentBeforeCompare = sentMidi.length;

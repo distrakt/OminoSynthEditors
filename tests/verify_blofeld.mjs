@@ -168,21 +168,21 @@ assert(slotToHardwareAddress(63, 15).code === 'H128', 'Last slot must be H128');
 
 const grp = createEmptyBank('Blofeld Test Group', 8); // Bank B B001-B016
 const groupSyx = encodeBankSysEx(grp);
-assert(groupSyx.length === 3 * SYSEX_LENGTH, `Expected 3 populated slots = ${3 * SYSEX_LENGTH}B, got ${groupSyx.length}`);
+assert(groupSyx.length === 16 * SYSEX_LENGTH, `Expected full 16-slot cartridge = ${16 * SYSEX_LENGTH}B, got ${groupSyx.length}`);
 const decGroup = decodeMultiSysEx(groupSyx);
-assert(decGroup.length === 3 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
+assert(decGroup.length === 16 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
 
 const imported = bankFromSysExPatches(decGroup, 'Imported Test', 8);
-assert(imported.slots[0].name === 'Init Saw' && imported.slots[1].name === 'Init Wavetable' && imported.slots[2].name === 'Init Pad', 'bankFromSysExPatches names mismatch');
+assert(imported.slots[0].name === '/saw' && imported.slots[1].name === '/wavetable' && imported.slots[2].name === '/pad' && imported.slots[3].name === '/silent', 'bankFromSysExPatches names mismatch');
 
 const jsonStr = serializeBankJson(grp);
 const rawParsed = JSON.parse(jsonStr);
 assert(typeof rawParsed.slots[0].sysex === 'string' && rawParsed.slots[0].sysex.length === 784, `Expected 784-char packed hex sysex, got ${rawParsed.slots[0].sysex?.length}`);
 assert(rawParsed.slots[0].sysex.startsWith('f03e13') && rawParsed.slots[0].sysex.endsWith('f7'), 'Packed hex sysex must start with f03e13 and end with f7');
-assert(rawParsed.slots[3].empty === true && rawParsed.slots[3].sysex === '', 'Empty slot must serialize with empty sysex');
+assert(rawParsed.slots[3].empty === false && rawParsed.slots[3].name === '/silent' && rawParsed.slots[3].sysex.length === 784, '/silent slot must serialize full packed sysex');
 assert(typeof rawParsed.slots[0].created === 'string' && rawParsed.slots[0].created.length > 0, 'Slot created timestamp missing');
 const rtBank = parseBankJson(jsonStr);
-assert(rtBank.name === 'Blofeld Test Group' && rtBank.groupId === 8 && rtBank.slots[1].name === 'Init Wavetable', 'JSON bank round-trip failed');
-assert(rtBank.slots[0].synced === false && rtBank.slots[3].empty === true, 'Parsed JSON slots must start unsynced and preserve empty slots');
+assert(rtBank.name === 'Blofeld Test Group' && rtBank.groupId === 8 && rtBank.slots[1].name === '/wavetable', 'JSON bank round-trip failed');
+assert(rtBank.slots[0].synced === false && rtBank.slots[3].name === '/silent', 'Parsed JSON slots must start unsynced and preserve /silent slots');
 
 print('ALL BLOFELD CODEC & BANK TESTS PASSED (208 params + Mod Matrix/Modifiers/Arp Steps, 392B SNDD, 9B SNDR, 10B SNDP, 64 groups x 16 slots)');

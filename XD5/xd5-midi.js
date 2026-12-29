@@ -318,6 +318,7 @@ function buildSourceParams(n) {
       paramNo: 28,
       subTarget: idx,
       control: 'slider',
+      sliderRole: 'level',
       section: dcaSec,
       group: `dca${n}`,
       hint: `DCA ${n} output level (0–100)`,
@@ -487,6 +488,7 @@ function buildFilterParams(f) {
       paramNo: 35,
       subTarget,
       control: 'slider',
+      sliderRole: 'cutoff',
       section: sec,
       group: mainGrp,
       hint: `DCF ${f} low-pass filter cutoff frequency (0–100)`,
@@ -503,6 +505,7 @@ function buildFilterParams(f) {
       paramNo: 36,
       subTarget,
       control: 'slider',
+      sliderRole: 'resonance',
       formatValue: (v) => String(Math.round(v) + 1),
       section: sec,
       group: mainGrp,
@@ -678,6 +681,7 @@ export const PARAMETERS = [
     paramNo: 10,
     subTarget: 0,
     control: 'slider',
+    sliderRole: 'level',
     section: 'hero',
     group: 'voice',
     hint: 'Single patch master output volume (0–100)',
@@ -880,10 +884,10 @@ export function getRawHwParamValue(patch, param) {
 // ==================== INIT TEMPLATES ====================
 export function createInitPatch(template = 'kick') {
   const bytes = new Uint8Array(RAW_SINGLE_BYTES);
-  const patch = { name: 'Init Kick', bytes };
+  const patch = { name: '/kick', bytes };
 
   // Neutral baseline across all 95 bytes
-  writeNameToBytes(bytes, 'Init Kick');
+  writeNameToBytes(bytes, '/kick');
   bytes[10] = 95; // Volume
   bytes[11] = 0; // Output Patch 1
   bytes[12] = 0; // Submix A
@@ -925,8 +929,20 @@ export function createInitPatch(template = 'kick') {
 
   const set = (key, val) => setParamValue(patch, PARAM_BY_KEY.get(key), val);
 
-  if (template === 'kick') {
-    patch.name = 'Init Kick';
+  if (template === 'silent') {
+    patch.name = '/silent';
+    writeNameToBytes(bytes, patch.name);
+    bytes[10] = 0; // Volume = 0
+    set('s1mute', 0);
+    set('s2mute', 0);
+    set('s3mute', 0);
+    set('s4mute', 0);
+    set('s1level', 0);
+    set('s2level', 0);
+    set('s3level', 0);
+    set('s4level', 0);
+  } else if (template === 'kick') {
+    patch.name = '/kick';
     writeNameToBytes(bytes, patch.name);
     set('sourcemode', 0); // One
     set('s1mute', 1);
@@ -947,7 +963,7 @@ export function createInitPatch(template = 'kick') {
     set('s2abendsw', 1);
     set('f1cutoff', 92);
   } else if (template === 'snare') {
-    patch.name = 'Init Snare';
+    patch.name = '/snare';
     writeNameToBytes(bytes, patch.name);
     set('sourcemode', 0); // Normal (S1+S2 -> F1)
     set('s1mute', 1);
@@ -966,7 +982,7 @@ export function createInitPatch(template = 'kick') {
     set('f1reso', 1);
     set('f1velcut', 62);
   } else if (template === 'perc') {
-    patch.name = 'Init Perc';
+    patch.name = '/perc';
     writeNameToBytes(bytes, patch.name);
     set('sourcemode', 0); // One
     set('s1mute', 1);
@@ -1501,9 +1517,9 @@ export function encodeKitParamMessages(kit, param, { channel = 1 } = {}) {
 
 export function createInitKit(template = 'std') {
   const bytes = new Uint8Array(RAW_KIT_BYTES);
-  const name = template === 'blank' ? 'Blank Kit' : 'Init Kit';
+  const name = template === 'silent' ? '/silent' : template === 'blank' ? '/blank' : '/kit';
   writeNameToBytes(bytes, name);
-  bytes[10] = 95; // Kit Volume
+  bytes[10] = template === 'silent' ? 0 : 95; // Kit Volume
   bytes[11] = 0; // Output Patch 1
 
   // Baseline all 88 keys cleanly at Level 0 (silent) with neutral Pitch/Tune
@@ -1528,7 +1544,9 @@ export function createInitKit(template = 'std') {
     bytes[off + 4] = tune & 0x7f;
   };
 
-  if (template === 'blank') {
+  if (template === 'silent') {
+    // All 88 keys already at Level 0, Kit Volume 0
+  } else if (template === 'blank') {
     // Minimal starter: C2 (MIDI 36) Kick only
     mapKey(36, 0, { pitch: 60, level: 100, submix: 0 });
   } else {

@@ -282,6 +282,7 @@ function buildSourceParams(n) {
       min: 0,
       max: 100,
       control: 'slider',
+      sliderRole: 'level',
       container: heroContainer,
       hint: `Source ${num} DCA output level (0–100)`,
     },
@@ -560,6 +561,7 @@ function buildFilterParams(f) {
       min: 0,
       max: 100,
       control: 'slider',
+      sliderRole: 'cutoff',
       container: mainContainer,
       hint: `Digital Filter ${num} low-pass cutoff frequency (0–100)`,
     },
@@ -575,6 +577,7 @@ function buildFilterParams(f) {
       min: 0,
       max: 7,
       control: 'slider',
+      sliderRole: 'resonance',
       container: mainContainer,
       formatValue: formatOneBased,
       hint: `Digital Filter ${num} resonance emphasis (1–8)`,
@@ -815,6 +818,7 @@ export const PARAMETERS = [
     min: 0,
     max: 100,
     control: 'slider',
+    sliderRole: 'level',
     container: 'ctrl-voice',
     hint: 'Single patch master output level (0–100)',
   },
@@ -1268,13 +1272,25 @@ function createBaseBytes() {
 
 export function createInitPatch(template = 'saw') {
   const patch = {
-    name: 'Init Saw',
+    name: '/saw',
     bytes: createBaseBytes(),
   };
   const set = (key, val) => setParamValue(patch, PARAM_BY_KEY.get(key), val);
 
-  if (template === 'brass') {
-    patch.name = 'Init Brass';
+  if (template === 'silent') {
+    patch.name = '/silent';
+    set('volume', 0);
+    set('s1mute', 0);
+    set('s2mute', 0);
+    set('s3mute', 0);
+    set('s4mute', 0);
+    set('s1level', 0);
+    set('s2level', 0);
+    set('s3level', 0);
+    set('s4level', 0);
+    writeNameToBytes(patch.bytes, patch.name);
+  } else if (template === 'brass') {
+    patch.name = '/brass';
     set('s1wave', 72);   // 73 FAT BRASS
     set('s1mute', 1);
     set('s1level', 92);
@@ -1303,7 +1319,7 @@ export function createInitPatch(template = 'saw') {
     set('f1envvel', 64); // +14
     writeNameToBytes(patch.bytes, patch.name);
   } else if (template === 'pad') {
-    patch.name = 'Init Pad';
+    patch.name = '/pad';
     set('s1wave', 145);  // 146 STRINGS NRML
     set('s1mute', 1);
     set('s1fine', 45);   // -5
@@ -1333,7 +1349,7 @@ export function createInitPatch(template = 'saw') {
     set('lfodelay', 22);
     writeNameToBytes(patch.bytes, patch.name);
   } else {
-    writeNameToBytes(patch.bytes, 'Init Saw');
+    writeNameToBytes(patch.bytes, '/saw');
   }
   return patch;
 }

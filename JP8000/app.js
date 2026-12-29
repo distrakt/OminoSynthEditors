@@ -322,16 +322,12 @@ const engine = createEditorEngine({
     brandPrefix: 'ROLAND',
     brandAccent: 'JP-8000',
     subtitle: '8-Voice Super Saw Analog Modeling · Web MIDI RQ1/DT1 Editor',
-    midiInTitle: 'Connect to JP-8000 MIDI OUT (for Fetch & Follow Knobs)',
-    midiOutTitle: 'Connect to JP-8000 MIDI IN',
     midiChannelTitle: 'MIDI Channel (1–16) for Qwerty Play, Program Changes & MODE 2 Follow Knobs',
     initialLedDigits: 'A11',
     patchNameTitle: 'Patch name (first 16 ASCII chars stored on JP-8000; full name kept in your group file)',
     fetchBtnTitle: "Fetch any User Patch (A11–B88), select a Preset Patch, or fetch JP-8000's Temporary Edit Buffer",
     resendBtnTitle: "Re-send the scratch patch to JP-8000's Temporary Patch Edit Buffer (2 DT1 packets)",
     storeToBtnTitle: 'Choose any JP-8000 User Patch slot (A11–B88) to save or store the scratch patch',
-    followKnobsTitle: 'Animate sliders live when moving JP-8000 front-panel controls (DT1 SysEx + factory MODE 2 CCs)',
-    importSyxTitle: 'Import a single or multi-patch Roland JP-8000 .syx file into the scratch patch',
     initialStatusText: 'Ready · Temp Upper Edit Buffer (DT1)',
     extraUtilityButtons: [
       {
@@ -340,13 +336,6 @@ const engine = createEditorEngine({
         title: 'Switch live Edit Buffer target between Performance Temporary Upper (01 00 40 00) and Lower (01 00 42 00)',
       },
     ],
-    sidebarAriaLabel: '16-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (16 SLOTS)',
-    filenamePlaceholder: 'jp8000-a11-a28.json',
-    rangeSelectTitle: 'Switch to any 16-slot JP-8000 User Patch range (A11–B88)',
-    storeBankTitle: 'Store all populated slots in this 16-slot group to JP-8000 (Option-click to Store Group To… a different range)',
-    fetchBankTitle: 'Fetch all 16 slots in the current User Patch range from JP-8000',
-    exportBankSyxTitle: 'Export populated slots in this group as a standard 2-packet-per-patch .syx file',
     monitor: {
       byteCountText: '263 bytes (2 pkts)',
       headerHtml: 'Scratch Patch SysEx Dump (Temp Edit Buffer <code>DT1</code> &middot; 128B + 111B = 239B)',
@@ -359,7 +348,7 @@ const engine = createEditorEngine({
       hintHtml: 'Preserves all 239 patch bytes losslessly (including all 40 Velocity Assigns, 40 Ribbon Assigns, and Active Indicators) and stores the first 16 ASCII characters of the name.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all non-empty slots in this 16-slot group to any JP-8000 User Patch range (A11–B88).',
+      subtitle: 'Write all populated slots in this patch group to a JP-8000 slot range (A11–B88).',
       hintHtml: 'Splits each patch into 2 Roland DT1 packets (<=128B) with >=30 ms spacing per Roland spec.',
     },
     fetchDialog: {
@@ -371,7 +360,6 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Bank Select (CC0=80, CC32=0) + Program Change to JP-8000 without changing Scratch',
       editBufTitle: 'Request current Temporary Patch Edit Buffer (Upper or Lower)',
     },
-    archiveBrowserSubtitle: 'Audition patches straight into the JP-8000 Temporary Edit Buffer or pull favorites from .json / .syx files into your active 16-slot group.',
     setupGuide: {
       title: 'Roland JP-8000 — Front-Panel Setup',
       intro: 'Check these settings in the JP-8000 MIDI menu (press EDIT → MIDI):',
@@ -557,9 +545,10 @@ const engine = createEditorEngine({
   ],
 
   initTemplates: [
-    { buttonId: 'btn-init-saw', label: 'Init Saw', title: 'Clean single Sawtooth init (FX off)', create: () => createInitPatch('saw') },
-    { buttonId: 'btn-init-supersaw', label: 'Init SuperSaw', title: 'Iconic JP-8000 Super Saw + Super Chorus + Panning Delay', create: () => createInitPatch('supersaw') },
-    { buttonId: 'btn-init-pad', label: 'Init JP Pad', title: 'Lush Super Saw + PWM Pad with Auto Pan, Chorus & Delay', create: () => createInitPatch('pad') },
+    { buttonId: 'btn-init-saw', label: 'Saw', title: 'Clean single Sawtooth (FX off) (/saw)', create: () => createInitPatch('saw') },
+    { buttonId: 'btn-init-supersaw', label: 'SuperSaw', title: 'Iconic JP-8000 Super Saw + Super Chorus + Panning Delay (/supersaw)', create: () => createInitPatch('supersaw') },
+    { buttonId: 'btn-init-pad', label: 'Pad', title: 'Lush Super Saw + PWM Pad with Auto Pan, Chorus & Delay (/pad)', create: () => createInitPatch('pad') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder patch (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

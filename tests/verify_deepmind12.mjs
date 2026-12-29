@@ -182,21 +182,21 @@ assert(slotToHardwareAddress(63, 15).code === 'H128', 'Last slot must be H128');
 
 const grp = createEmptyBank('DeepMind Test Group', 8); // B001-B016
 const groupSyx = encodeBankSysEx(grp);
-assert(groupSyx.length === 3 * PROG_SYSEX_LENGTH, `Expected 3 populated slots = ${3 * PROG_SYSEX_LENGTH}B, got ${groupSyx.length}`);
+assert(groupSyx.length === 16 * PROG_SYSEX_LENGTH, `Expected full 16-slot cartridge = ${16 * PROG_SYSEX_LENGTH}B, got ${groupSyx.length}`);
 const decGroup = decodeMultiSysEx(groupSyx);
-assert(decGroup.length === 3 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
+assert(decGroup.length === 16 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
 
 const imported = bankFromSysExPatches(decGroup, 'Imported DM12', 8);
-assert(imported.slots[0].name === 'Init Saw' && imported.slots[1].name === 'Init Juno' && imported.slots[2].name === 'Init Pad', 'bankFromSysExPatches names mismatch');
+assert(imported.slots[0].name === '/saw' && imported.slots[1].name === '/juno' && imported.slots[2].name === '/pad' && imported.slots[3].name === '/silent', 'bankFromSysExPatches names mismatch');
 
 const jsonStr = serializeBankJson(grp);
 const rawParsed = JSON.parse(jsonStr);
 assert(rawParsed.synth === 'behringer-deepmind12', 'JSON synth id mismatch');
 assert(rawParsed.slots[0].sysex.length === PROG_SYSEX_LENGTH * 2, `Expected ${PROG_SYSEX_LENGTH * 2}-char packed hex, got ${rawParsed.slots[0].sysex.length}`);
 assert(rawParsed.slots[0].sysex.startsWith('f000203220') && rawParsed.slots[0].sysex.endsWith('f7'), 'Packed hex framing invalid');
-assert(rawParsed.slots[3].empty === true && rawParsed.slots[3].sysex === '', 'Empty slot must serialize empty');
+assert(rawParsed.slots[3].empty === false && rawParsed.slots[3].name === '/silent' && rawParsed.slots[3].sysex.length === PROG_SYSEX_LENGTH * 2, '/silent slot must serialize full packed sysex');
 const rtBank = parseBankJson(jsonStr);
-assert(rtBank.name === 'DeepMind Test Group' && rtBank.groupId === 8 && rtBank.slots[1].name === 'Init Juno', 'JSON round-trip failed');
+assert(rtBank.name === 'DeepMind Test Group' && rtBank.groupId === 8 && rtBank.slots[1].name === '/juno', 'JSON round-trip failed');
 
 let wrongSynthRejected = false;
 try {

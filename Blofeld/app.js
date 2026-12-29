@@ -583,24 +583,13 @@ const engine = createEditorEngine({
     brandPrefix: 'WALDORF',
     brandAccent: 'BLOFELD',
     subtitle: 'Wavetable & VA Synthesizer · Web MIDI SysEx & Patch Group Editor',
-    midiInTitle: 'Connect to Blofeld MIDI OUT (for Fetch & Follow Knobs)',
-    midiOutTitle: 'Connect to Blofeld MIDI IN',
     midiChannelTitle: 'MIDI Channel for Qwerty Play & Program Changes (Blofeld defaults to Channel 1)',
     initialLedDigits: 'A001',
     patchNameTitle: 'Patch name (first 16 ASCII chars stored on Blofeld; full name kept in your group file)',
     fetchBtnTitle: "Fetch any patch (A001–H128) or Blofeld's live edit buffer into the scratch patch",
     resendBtnTitle: "Re-send the scratch patch to Blofeld's live edit buffer",
     storeToBtnTitle: 'Choose any Blofeld slot (A001–H128) to save or store the scratch patch',
-    followKnobsTitle: 'Animate sliders live when turning knobs on Blofeld',
-    importSyxTitle: 'Import a single or multi-patch Blofeld .syx file into the scratch patch',
     initialStatusText: 'Ready · Edit Buffer live',
-    sidebarAriaLabel: '16-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (16 SLOTS)',
-    filenamePlaceholder: 'blofeld-group.json',
-    rangeSelectTitle: 'Switch to any 16-slot Blofeld range (A001–H128)',
-    storeBankTitle: 'Store all populated slots in this 16-slot group to Blofeld flash (Option-click to Store Group To… a different range)',
-    fetchBankTitle: 'Fetch all 16 slots in the current bank range from Blofeld',
-    exportBankSyxTitle: 'Export populated slots in this group as a multi-patch .syx file',
     monitor: {
       byteCountText: '392 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (Edit Buffer <code>7F 00</code> &middot; Checksum <code id="sysex-checksum">--</code>)',
@@ -613,7 +602,7 @@ const engine = createEditorEngine({
       hintHtml: 'Blofeld preserves all 383 patch bytes losslessly (including Osc 3, Mod Matrix, Env 3/4, and Arp) and stores the first 16 ASCII characters of the patch name.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all non-empty slots in this 16-slot group to any Blofeld bank range (A001–H128).',
+      subtitle: 'Write all populated slots in this patch group to a Blofeld slot range (A001–H128).',
       hintHtml: 'Paces flash writes cleanly across the selected 16-slot range.',
     },
     fetchDialog: {
@@ -625,7 +614,6 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Bank Select (CC32) + Program Change to Blofeld without changing Scratch',
       editBufTitle: 'Request current Sound Mode Edit Buffer (7Fh 00h)',
     },
-    archiveBrowserSubtitle: 'Audition old patches straight into the Blofeld Edit Buffer (7Fh 00h) or pull favorites into your active 16-slot patch group.',
     setupGuide: {
       title: 'Waldorf Blofeld — Global MIDI Setup',
       intro: 'Check these settings in the Blofeld Global menu (press Shift + Global):',
@@ -636,8 +624,6 @@ const engine = createEditorEngine({
       ],
       logHint: 'Blofeld setup: Global Ctrl Receive=On · Device ID=0 · match MIDI Channel · Ctrl Send=SysEx for Follow Knobs',
     },
-    stashTitle: 'Archive Group & Start Fresh 16',
-    stashSubtitle: 'Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh 16-slot patch group.',
     layout: {
       modules: [
         {
@@ -868,9 +854,10 @@ const engine = createEditorEngine({
   ],
 
   initTemplates: [
-    { buttonId: 'btn-init-saw', label: 'Init Saw', title: 'Clean 1-Oscillator Sawtooth init', create: () => createInitPatch('saw') },
-    { buttonId: 'btn-init-wt', buttonLabel: 'Init WT', label: 'Init Wavetable', title: 'Dual-oscillator PPG Wavetable init', create: () => createInitPatch('wavetable') },
-    { buttonId: 'btn-init-pad', label: 'Init Pad', title: 'Warm detuned Wavetable + Chorus + Reverb Pad', create: () => createInitPatch('pad') },
+    { buttonId: 'btn-init-saw', label: 'Saw', title: 'Clean 1-Oscillator Sawtooth (/saw)', create: () => createInitPatch('saw') },
+    { buttonId: 'btn-init-wt', label: 'Wavetable', title: 'Dual-oscillator PPG Wavetable (/wavetable)', create: () => createInitPatch('wavetable') },
+    { buttonId: 'btn-init-pad', label: 'Pad', title: 'Warm detuned Wavetable + Chorus + Reverb Pad (/pad)', create: () => createInitPatch('pad') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder patch (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

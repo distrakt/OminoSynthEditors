@@ -174,20 +174,20 @@ assert(slotToHardwareAddress(0, 0).code === 'A-1' && slotToHardwareAddress(3, 15
 
 const grp = createEmptyBank('K4r Test Bank', 1); // Bank B
 const groupSyx = encodeBankSysEx(grp, 1);
-assert(groupSyx.length === 3 * SYSEX_LENGTH, `Expected 3 populated slots = ${3 * SYSEX_LENGTH}B, got ${groupSyx.length}`);
+assert(groupSyx.length === 16 * SYSEX_LENGTH, `Expected full 16-slot cartridge = ${16 * SYSEX_LENGTH}B, got ${groupSyx.length}`);
 const decGroup = decodeMultiSysEx(groupSyx);
-assert(decGroup.length === 3 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
+assert(decGroup.length === 16 && decGroup[0].bank === 1 && decGroup[0].patchNum === 0, 'Multi-SysEx decode failed');
 
 const imported = bankFromSysExPatches(decGroup, 'Imported K4r', 1);
-assert(imported.slots[0].name === 'Init Saw' && imported.slots[1].name === 'Init Brass' && imported.slots[2].name === 'Init Pad', 'bankFromSysExPatches names mismatch');
+assert(imported.slots[0].name === '/saw' && imported.slots[1].name === '/brass' && imported.slots[2].name === '/pad' && imported.slots[3].name === '/silent', 'bankFromSysExPatches names mismatch');
 
 const jsonStr = serializeBankJson(grp);
 const rawParsed = JSON.parse(jsonStr);
 assert(rawParsed.synth === 'kawai-k4r', 'JSON synth id mismatch');
 assert(rawParsed.slots[0].sysex.length === 280 && rawParsed.slots[0].sysex.startsWith('f0400020'), 'Packed hex sysex invalid');
-assert(rawParsed.slots[3].empty === true && rawParsed.slots[3].sysex === '', 'Empty slot serialization invalid');
+assert(rawParsed.slots[3].empty === false && rawParsed.slots[3].name === '/silent' && rawParsed.slots[3].sysex.length === 280, '/silent slot serialization invalid');
 const rtBank = parseBankJson(jsonStr);
-assert(rtBank.name === 'K4r Test Bank' && rtBank.groupId === 1 && rtBank.slots[1].name === 'Init Brass', 'JSON round-trip failed');
+assert(rtBank.name === 'K4r Test Bank' && rtBank.groupId === 1 && rtBank.slots[1].name === '/brass', 'JSON round-trip failed');
 
 let rejectedWrongSynth = false;
 try {

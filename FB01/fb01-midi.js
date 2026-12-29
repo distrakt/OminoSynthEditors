@@ -251,6 +251,7 @@ function buildOperatorParams(op) {
       max: 127,
       invertSlider: true,
       control: 'slider',
+      sliderRole: 'level',
       container: heroContainer,
       section: 'ops',
       group: pfx,
@@ -304,6 +305,7 @@ function buildOperatorParams(op) {
       min: 0,
       max: 31,
       control: 'slider',
+      sliderRole: 'env-a',
       container: heroContainer,
       section: 'ops',
       group: pfx,
@@ -321,6 +323,7 @@ function buildOperatorParams(op) {
       min: 0,
       max: 31,
       control: 'slider',
+      sliderRole: 'env-d',
       container: heroContainer,
       section: 'ops',
       group: pfx,
@@ -339,6 +342,7 @@ function buildOperatorParams(op) {
       max: 15,
       invertSlider: true,
       control: 'slider',
+      sliderRole: 'env-s',
       container: heroContainer,
       section: 'ops',
       group: pfx,
@@ -356,6 +360,7 @@ function buildOperatorParams(op) {
       min: 0,
       max: 15,
       control: 'slider',
+      sliderRole: 'env-r',
       container: heroContainer,
       section: 'ops',
       group: pfx,
@@ -939,7 +944,7 @@ function applyOperatorDefaults(patch, opId, cfg = {}) {
 
 export function createInitPatch(template = 'saw') {
   const bytes = new Uint8Array(VOICE_DATA_LEN);
-  const patch = { name: 'InitSaw', bytes };
+  const patch = { name: '/saw', bytes };
 
   // Global neutral defaults
   setParamValue(patch, 'userCode', 0);
@@ -957,9 +962,17 @@ export function createInitPatch(template = 'saw') {
   setParamValue(patch, 'bendRange', 2); // ±2 st
   setParamValue(patch, 'pmdCtrl', 2);   // Mod Wheel
 
-  if (template === 'ep') {
+  if (template === 'silent') {
+    patch.name = '/silent';
+    setParamValue(patch, 'alg', 4);
+    setParamValue(patch, 'fb', 0);
+    applyOperatorDefaults(patch, 'op4', { en: 0, tl: 127 });
+    applyOperatorDefaults(patch, 'op3', { en: 0, tl: 127 });
+    applyOperatorDefaults(patch, 'op2', { en: 0, tl: 127 });
+    applyOperatorDefaults(patch, 'op1', { en: 0, tl: 127 });
+  } else if (template === 'ep') {
     // Classic 4-op FM Electric Piano (Alg 5: (4→3) tine + (2→1) warm body)
-    patch.name = 'Init EP';
+    patch.name = '/fm ep';
     setParamValue(patch, 'alg', 4);     // Alg 5: (4→3) + (2→1)
     setParamValue(patch, 'fb', 3);
     setParamValue(patch, 'lfoSpeed', 88);
@@ -982,7 +995,7 @@ export function createInitPatch(template = 'saw') {
     });
   } else if (template === 'brass') {
     // Classic FM Poly Brass (Alg 5: (4→3) bright bite + (2→1) detuned fat body)
-    patch.name = 'InitBrs';
+    patch.name = '/brass';
     setParamValue(patch, 'alg', 4);     // Alg 5: (4→3) + (2→1)
     setParamValue(patch, 'fb', 6);
     setParamValue(patch, 'lfoSpeed', 102);
@@ -1002,7 +1015,7 @@ export function createInitPatch(template = 'saw') {
     });
   } else {
     // 'saw' — Clean bright FM Sawtooth init (Alg 5: OP 4 feedback mod -> OP 3 carrier; OP 2/1 ready)
-    patch.name = 'InitSaw';
+    patch.name = '/saw';
     setParamValue(patch, 'alg', 4);     // Alg 5: (4→3) + (2→1)
     setParamValue(patch, 'fb', 6);      // rich saw-like feedback on OP 4
 

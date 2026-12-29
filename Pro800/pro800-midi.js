@@ -114,7 +114,7 @@ export const PARAMETERS = [
   {
     key: 'volA', name: 'Osc A Level', shortName: 'Level A',
     offset: 7, kind: 'u16', ccMsb: 9, ccLsb: 81, min: 0, max: MAX_14BIT, def: 13107,
-    type: 'slider', section: 'osc', group: 'vcoa', formatValue: formatDisplay999,
+    type: 'slider', sliderRole: 'level', section: 'osc', group: 'vcoa', formatValue: formatDisplay999,
   },
   {
     key: 'pwA', name: 'Osc A Pulse Width', shortName: 'PW A',
@@ -152,7 +152,7 @@ export const PARAMETERS = [
   {
     key: 'volB', name: 'Osc B Level', shortName: 'Level B',
     offset: 13, kind: 'u16', ccMsb: 12, ccLsb: 84, min: 0, max: MAX_14BIT, def: 0,
-    type: 'slider', section: 'osc', group: 'vcob', formatValue: formatDisplay999,
+    type: 'slider', sliderRole: 'level', section: 'osc', group: 'vcob', formatValue: formatDisplay999,
   },
   {
     key: 'pwB', name: 'Osc B Pulse Width', shortName: 'PW B',
@@ -185,7 +185,7 @@ export const PARAMETERS = [
   {
     key: 'noise', name: 'Noise Level', shortName: 'Noise',
     offset: 142, kind: 'u16', ccMsb: 37, ccLsb: 113, min: 0, max: MAX_14BIT, def: 0,
-    type: 'slider', section: 'osc', group: 'global', formatValue: formatDisplay999,
+    type: 'slider', sliderRole: 'level', section: 'osc', group: 'global', formatValue: formatDisplay999,
   },
   {
     key: 'glide', name: 'Glide Time', shortName: 'Glide',
@@ -272,12 +272,12 @@ export const PARAMETERS = [
   {
     key: 'vcfCutoff', name: 'VCF Cutoff Frequency', shortName: 'Cutoff',
     offset: 19, kind: 'u16', ccMsb: 15, ccLsb: 87, min: 0, max: MAX_14BIT, def: 14745,
-    type: 'slider', section: 'filter', group: 'core', formatValue: formatDisplay999,
+    type: 'slider', sliderRole: 'cutoff', section: 'filter', group: 'core', formatValue: formatDisplay999,
   },
   {
     key: 'vcfReso', name: 'VCF Resonance', shortName: 'Resonance',
     offset: 21, kind: 'u16', ccMsb: 16, ccLsb: 88, min: 0, max: MAX_14BIT, def: 1638,
-    type: 'slider', section: 'filter', group: 'core', formatValue: formatDisplay999,
+    type: 'slider', sliderRole: 'resonance', section: 'filter', group: 'core', formatValue: formatDisplay999,
   },
   {
     key: 'vcfEnvAmt', name: 'VCF Envelope Amount', shortName: 'Env Amount',
@@ -555,10 +555,21 @@ export function createInitPatch(template = 'saw') {
     params[p.key] = p.def;
   }
 
-  let name = 'Init 1-Osc Saw';
+  let name = '/saw';
 
-  if (template === 'saw') {
-    name = 'Init 1-Osc Saw';
+  if (template === 'silent') {
+    name = '/silent';
+    Object.assign(params, {
+      freqA: 4096, volA: 0, pwA: 8192, sawA: 0, triA: 0, sqrA: 0,
+      freqB: 4096, fineB: 8192, volB: 0, pwB: 8192, sawB: 0, triB: 0, sqrB: 0, sync: 0,
+      noise: 0, glide: 0, detune: 0, unison: 0,
+      vcfCutoff: 0, vcfReso: 0, vcfEnvAmt: 8192, vcfKeyTrack: 0,
+      vcfAttack: 0, vcfDecay: 0, vcfSustain: 0, vcfRelease: 0,
+      vcaAttack: 0, vcaDecay: 0, vcaSustain: 0, vcaRelease: 0,
+      vcaVel: 0, vcfVel: 0,
+    });
+  } else if (template === 'saw') {
+    name = '/saw';
     Object.assign(params, {
       freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
       freqB: 4096, fineB: 8192, volB: 0, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
@@ -569,7 +580,7 @@ export function createInitPatch(template = 'saw') {
       vcaVel: 4096, vcfVel: 2800,
     });
   } else if (template === 'brass') {
-    name = 'Init P600 Brass';
+    name = '/brass';
     Object.assign(params, {
       freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
       freqB: 4096, fineB: 8650, volB: 12400, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
@@ -581,7 +592,7 @@ export function createInitPatch(template = 'saw') {
       vibFreq: 6800, vibAmt: 0, modWheelTarget: 1, modWheelAmt: 2,
     });
   } else if (template === 'pad') {
-    name = 'Init Warm Pad';
+    name = '/pad';
     Object.assign(params, {
       freqA: 4096, volA: 11500, pwA: 6400, sawA: 1, triA: 0, sqrA: 1,
       freqB: 4096, fineB: 8700, volB: 11500, pwB: 9600, sawB: 0, triB: 0, sqrB: 1, sync: 0,

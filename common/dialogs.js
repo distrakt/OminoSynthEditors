@@ -246,10 +246,34 @@ export function createUnsavedGuards(promptUnsaved, config) {
     const label = slotName ? `${code} (${slotName})` : code;
     const choice = await promptUnsaved({
       title: 'Clear Group Slot',
-      message: `Clear Group slot ${label} to empty? (${synthName} slot is unchanged until you Store.)`,
+      message: `Replace Group slot ${label} with /silent? (${synthName} slot is unchanged until you Store.)`,
       primaryLabel: null,
       secondaryLabel: null,
-      discardLabel: 'Clear Slot',
+      discardLabel: 'Clear to /silent',
+    });
+    return choice === 'discard';
+  }
+
+  async function confirmReplaceScratch(patchName, targetLabel, groupCode = null) {
+    const choice = await promptUnsaved({
+      title: groupCode ? 'Replace Group Slot?' : 'Replace Scratch Patch?',
+      message: groupCode
+        ? `Replace Group slot ${groupCode} ("${patchName}") with ${targetLabel}? (${synthName} slot is unchanged until you Store.)`
+        : `Replace "${patchName}" in Scratch with ${targetLabel}? (${synthName} slot is unchanged until you Store.)`,
+      primaryLabel: null,
+      secondaryLabel: null,
+      discardLabel: `Load ${targetLabel}`,
+    });
+    return choice === 'discard';
+  }
+
+  async function confirmRevertFile(fileName) {
+    const choice = await promptUnsaved({
+      title: 'Revert to Saved File?',
+      message: `Revert "${fileName}" to the last saved copy on disk? All unsaved Group and Scratch changes will be lost. (${synthName} slots are unchanged.)`,
+      primaryLabel: null,
+      secondaryLabel: null,
+      discardLabel: 'Revert to Saved',
     });
     return choice === 'discard';
   }
@@ -259,5 +283,7 @@ export function createUnsavedGuards(promptUnsaved, config) {
     guardUnsavedGroup,
     beforeSave,
     confirmClearSlot,
+    confirmReplaceScratch,
+    confirmRevertFile,
   };
 }

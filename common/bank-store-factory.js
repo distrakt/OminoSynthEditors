@@ -141,6 +141,10 @@ const ALLOWED_CONFIG_KEYS = new Set([
   'syxExportEmptyMode',
 ]);
 
+export function isDisposablePatchName(name) {
+  return /^\//.test(String(name ?? '').trim());
+}
+
 function isNonEmptyString(val) {
   return typeof val === 'string' && val.trim().length > 0 && val !== 'undefined' && val !== 'null';
 }
@@ -246,7 +250,7 @@ export function createBankStore(config) {
     slotCount = null,
     bankVersion = 1,
     seedTemplates = ['saw'],
-    blankTemplate = seedTemplates[0] || 'saw',
+    blankTemplate = 'silent',
     defaultBankFilename = null,
     defaultImportName = `Imported ${defaultExportName} SysEx`,
     defaultOrigin = { kind: 'init', label: 'Init' },
@@ -333,28 +337,29 @@ export function createBankStore(config) {
 
   const saveRememberedFileHandle = (h) => handleStore.save(h);
   const loadRememberedFileHandle = () => handleStore.load();
-  const pickOpenBankFile = () => sharedPickOpen(openPickerDesc);
-  const pickSaveBankFile = (name) => sharedPickSave(name, savePickerDesc);
+  const pickOpenBankFile = (startIn = null) => sharedPickOpen(openPickerDesc, startIn);
+  const pickSaveBankFile = (name, startIn = null) => sharedPickSave(name, savePickerDesc, startIn);
 
   /**
-   * Create a blank (or init-seeded) slot object.
+   * Create a disposable (/silent) or init-seeded slot object.
    * Accepts createEmptySlot(seedTemplate?) or legacy createEmptySlot(index, seedTemplate?).
    */
   function createEmptySlot(arg1 = null, arg2 = undefined) {
     const seedTemplate = typeof arg1 === 'number' ? (arg2 ?? null) : arg1;
     const patch = createInitPatch(seedTemplate || blankTemplate);
-    if (!seedTemplate) patch.name = '';
+    if (!seedTemplate && !isDisposablePatchName(patch.name)) {
+      patch.name = '/silent';
+    }
     const now = seedTemplate ? new Date().toISOString() : '';
     return {
-      name: seedTemplate ? patch.name : '',
+      name: patch.name || (seedTemplate ? '' : '/silent'),
       notes: '',
       created: now,
       updated: now,
       patch,
-      empty: !seedTemplate,
+      empty: false,
       synced: false,
       diskSynced: false,
-      synthNeedsClear: false,
     };
   }
 
@@ -413,20 +418,15 @@ export function createBankStore(config) {
 
         if (cloned) {
           const label = typeof src.name === 'string' ? src.name.slice(0, 40) : cloned.name;
-          const isEmpty =
+          const legacyEmpty =
             Boolean(src.empty) ||
             (isEmptySlotPatch ? Boolean(isEmptySlotPatch(src, cloned)) : false);
 
-          if (isEmpty) {
-            cloned.name = '';
+          if (legacyEmpty) {
             const blank = createEmptySlot(null);
-            if (isEmptySlotPatch) {
-              blank.patch = cloned;
-              blank.notes = typeof src.notes === 'string' ? src.notes.slice(0, 200) : '';
-              blank.synced = Boolean(src.synced);
-              blank.diskSynced = Boolean(src.diskSynced);
-            }
-            blank.synthNeedsClear = Boolean(src.synthNeedsClear);
+            blank.notes = typeof src.notes === 'string' ? src.notes.slice(0, 200) : '';
+            blank.synced = Boolean(src.synced);
+            blank.diskSynced = Boolean(src.diskSynced);
             base.slots[i] = blank;
           } else {
             if (!cloned.name && label) {
@@ -435,7 +435,7 @@ export function createBankStore(config) {
               cloned.name = label || '';
             }
             base.slots[i] = {
-              name: label || '',
+              name: label || cloned.name || '',
               notes: typeof src.notes === 'string' ? src.notes.slice(0, 200) : '',
               created: typeof src.created === 'string' ? src.created : '',
               updated: typeof src.updated === 'string' ? src.updated : '',
@@ -443,13 +443,10 @@ export function createBankStore(config) {
               empty: false,
               synced: Boolean(src.synced),
               diskSynced: Boolean(src.diskSynced),
-              synthNeedsClear: false,
             };
           }
         } else {
-          const blank = createEmptySlot(null);
-          blank.synthNeedsClear = Boolean(src.synthNeedsClear);
-          base.slots[i] = blank;
+          base.slots[i] = createEmptySlot(null);
         }
       } else if (rawSlots.length > 0) {
         base.slots[i] = createEmptySlot(null);
@@ -463,7 +460,8 @@ export function createBankStore(config) {
     let total = 0;
     for (let i = 0; i < count; i++) {
       const slot = bank?.slots?.[i];
-      if (slot && !slot.empty) total++;
+      if (!slot || slot.empty) continue;
+      if (!isDisposablePatchName(slot.name || slot.patch?.name)) total++;
     }
     return total;
   }
@@ -569,17 +567,8 @@ export function createBankStore(config) {
     }
     clean.created = bank.created || todayDateString();
     clean.updated = new Date().toISOString();
-    clean.slots = bank.slots.slice(0, count).map((slot, i) => {
-      if (!slot || slot.empty) {
-        return {
-          name: '',
-          notes: '',
-          created: '',
-          updated: '',
-          empty: true,
-          sysex: '',
-        };
-      }
+    clean.slots = bank.slots.slice(0, count).map((rawSlot, i) => {
+      const slot = rawSlot && rawSlot.patch ? rawSlot : createEmptySlot(null);
       const patchCopy = clonePatch(slot.patch);
       if (slot.name && !patchCopy.name) {
         patchCopy.name = normalizeHardwareName ? normalizeHardwareName(slot.name).trim() : slot.name;
@@ -615,36 +604,16 @@ export function createBankStore(config) {
   function encodeBankSysEx(bank, extraArg) {
     const g = getGroupInfo(bank?.groupId ?? 0);
     const count = g.count;
-    let indices;
-
-    if (syxExportEmptyMode === 'pad-init' || syxExportEmptyMode === 'sentinel') {
-      indices = Array.from({ length: count }, (_, i) => i);
-    } else if (syxExportEmptyMode === 'populated-only') {
-      indices = [];
-      for (let i = 0; i < count; i++) {
-        if (bank.slots[i] && !bank.slots[i].empty) indices.push(i);
-      }
-    } else {
-      // 'populated-or-all'
-      const active = [];
-      for (let i = 0; i < count; i++) {
-        if (bank.slots[i] && !bank.slots[i].empty) active.push(i);
-      }
-      indices = active.length > 0 ? active : Array.from({ length: count }, (_, i) => i);
-    }
+    const indices = Array.from({ length: count }, (_, i) => i);
 
     const frames = indices.map((slotIdx) => {
       const slot = bank.slots[slotIdx];
       const addr = resolveHardwareAddress(g.id, slotIdx);
-      let patch;
-      if (syxExportEmptyMode === 'sentinel' && (!slot || slot.empty)) {
-        patch = slot?.patch ? clonePatch(slot.patch) : createInitPatch(blankTemplate);
-        if (prepareEmptySysExPatch) prepareEmptySysExPatch(patch);
-      } else {
-        patch = slot?.patch ? clonePatch(slot.patch) : createInitPatch(blankTemplate);
-        if (slot?.name && !patch.name) {
-          patch.name = normalizeHardwareName ? normalizeHardwareName(slot.name).trim() : slot.name;
-        }
+      const patch = slot?.patch ? clonePatch(slot.patch) : createInitPatch(blankTemplate);
+      if (slot?.name && !patch.name) {
+        patch.name = normalizeHardwareName ? normalizeHardwareName(slot.name).trim() : slot.name;
+      } else if (!slot?.patch && !isDisposablePatchName(patch.name)) {
+        patch.name = '/silent';
       }
       return encodeSlotSysEx(patch, addr, extraArg);
     });
@@ -669,7 +638,6 @@ export function createBankStore(config) {
       empty: false,
       synced: false,
       diskSynced: false,
-      synthNeedsClear: false,
     };
   }
 

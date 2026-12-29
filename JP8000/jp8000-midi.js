@@ -275,7 +275,7 @@ const DIRECT_PARAMETERS = [
   { key: 'ampdcy', name: 'Amp Env Decay', shortName: 'Decay', byte: 55, min: 0, max: 127, cc: 75, control: 'slider', container: 'ctrl-env-amp' },
   { key: 'ampsus', name: 'Amp Env Sustain', shortName: 'Sustain', byte: 56, min: 0, max: 127, cc: 31, control: 'slider', container: 'ctrl-env-amp' },
   { key: 'amprel', name: 'Amp Env Release', shortName: 'Release', byte: 57, min: 0, max: 127, cc: 72, control: 'slider', container: 'ctrl-env-amp' },
-  { key: 'amplevel', name: 'Amplifier Level', shortName: 'Amp Level', byte: 51, min: 0, max: 127, cc: 7, control: 'slider', container: 'ctrl-amp' },
+  { key: 'amplevel', name: 'Amplifier Level', shortName: 'Amp Level', byte: 51, min: 0, max: 127, cc: 7, control: 'slider', sliderRole: 'level', container: 'ctrl-amp' },
   { key: 'panmode', name: 'Auto / Manual Pan', shortName: 'Pan Mode', byte: 58, min: 0, max: 2, control: 'segmented', options: PAN_MODES, container: 'ctrl-amp' },
   { key: 'amplfo1', name: 'Amp LFO 1 / Pan', shortName: 'LFO 1 / Pan', byte: 52, min: 0, max: 127, cc: 80, bipolar: true, control: 'slider', container: 'ctrl-amp', hint: 'Amp LFO 1 depth (or Pan position/depth when Pan Mode is On)' },
   { key: 'mono', name: 'Mono Mode', shortName: 'Mono', byte: 71, min: 0, max: 1, control: 'toggle', container: 'ctrl-voice' },
@@ -300,8 +300,8 @@ const DIRECT_PARAMETERS = [
   // ---- FILTER & FILTER ENV (Hero) ----
   { key: 'filttype', name: 'Filter Type', shortName: 'Type', byte: 39, min: 0, max: 2, control: 'segmented', options: FILTER_TYPES, container: 'ctrl-filter' },
   { key: 'filtslope', name: 'Filter Slope', shortName: 'Slope', byte: 40, min: 0, max: 1, control: 'segmented', options: FILTER_SLOPES, container: 'ctrl-filter' },
-  { key: 'cutoff', name: 'Filter Cutoff', shortName: 'Cutoff', byte: 41, min: 0, max: 127, cc: 74, control: 'slider', container: 'ctrl-filter' },
-  { key: 'resonance', name: 'Filter Resonance', shortName: 'Resonance', byte: 42, min: 0, max: 127, cc: 71, control: 'slider', container: 'ctrl-filter' },
+  { key: 'cutoff', name: 'Filter Cutoff', shortName: 'Cutoff', byte: 41, min: 0, max: 127, cc: 74, control: 'slider', sliderRole: 'cutoff', container: 'ctrl-filter' },
+  { key: 'resonance', name: 'Filter Resonance', shortName: 'Resonance', byte: 42, min: 0, max: 127, cc: 71, control: 'slider', sliderRole: 'resonance', container: 'ctrl-filter' },
   { key: 'keyfollow', name: 'Filter Key Follow', shortName: 'Key Follow', byte: 43, min: 0, max: 127, cc: 30, bipolar: true, control: 'slider', formatValue: formatSigned64, container: 'ctrl-filter' },
   { key: 'filtlfo1', name: 'Filter LFO 1 Depth', shortName: 'LFO 1 Depth', byte: 44, min: 0, max: 127, cc: 19, bipolar: true, control: 'slider', formatValue: formatSigned64, container: 'ctrl-filter' },
   { key: 'filtenvdepth', name: 'Filter Env Depth', shortName: 'Env Depth', byte: 46, min: 0, max: 127, cc: 81, bipolar: true, control: 'slider', formatValue: formatSigned64, container: 'ctrl-filter' },
@@ -562,13 +562,21 @@ function createBaseBytes() {
 
 export function createInitPatch(template = 'saw') {
   const patch = {
-    name: 'Init Saw',
+    name: '/saw',
     bytes: createBaseBytes(),
   };
   const set = (key, val) => setParamValue(patch, PARAM_BY_KEY.get(key), val);
 
-  if (template === 'supersaw') {
-    patch.name = 'Init SuperSaw';
+  if (template === 'silent') {
+    patch.name = '/silent';
+    set('amplevel', 0);
+    set('ampsus', 0);
+    set('cutoff', 0);
+    set('choruslevel', 0);
+    set('delaylevel', 0);
+    writeNameToBytes(patch.bytes, patch.name);
+  } else if (template === 'supersaw') {
+    patch.name = '/supersaw';
     set('osc1wave', 0);     // Super Saw!
     set('osc1ctrl1', 72);   // Detune
     set('osc1ctrl2', 92);   // Mix
@@ -593,7 +601,7 @@ export function createInitPatch(template = 'saw') {
     set('delaylevel', 28);
     writeNameToBytes(patch.bytes, patch.name);
   } else if (template === 'pad') {
-    patch.name = 'Init JP Pad';
+    patch.name = '/pad';
     set('osc1wave', 0);     // Super Saw
     set('osc1ctrl1', 54);   // Gentle Detune
     set('osc1ctrl2', 80);   // Warm Mix
@@ -623,7 +631,7 @@ export function createInitPatch(template = 'saw') {
     set('delaylevel', 38);
     writeNameToBytes(patch.bytes, patch.name);
   } else {
-    writeNameToBytes(patch.bytes, 'Init Saw');
+    writeNameToBytes(patch.bytes, '/saw');
   }
   updateActiveIndicators(patch);
   return patch;

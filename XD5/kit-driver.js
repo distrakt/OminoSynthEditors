@@ -723,18 +723,12 @@ export function createKitDriver({ getSingleName }) {
       resendBtnTitle: 'Re-send the scratch kit to XD-5 borrowed Kit Scratch slot K16 (20H + PC 79)',
       storeToBtnTitle: 'Choose any writable Internal Kit slot (K01–K15) to save or store this kit',
       randomizeTitle: 'Generate a random drum kit mapping across keys C1–C4 into the scratch kit',
-      importSyxTitle: 'Import a Kawai XD-5 Kit (.syx 20H) or 16-Kit Block / All dump (21H/22H)',
       initialStatusText: 'Ready · Kit live edits via 10H + K16 Scratch',
-      sidebarAriaLabel: 'Drum Kit Group Manager',
-      eyebrow: 'DRUM KITS (K01–K15)',
-      filenamePlaceholder: 'xd5-kits-1-15.json',
+      eyebrow: 'DRUM KITS',
       reservedNote: {
         text: 'Slot K16 reserved as live Kit Scratch',
         title: 'XD-5 has no dedicated Edit Buffer dump (23H), so Kit Resend, Compare, Init, and Audition use borrowed slot K16 (PC 79)',
       },
-      storeBankTitle: 'Store all populated Kits (K01–K15) to XD-5 Internal memory',
-      fetchBankTitle: 'Fetch Kits K01–K15 from XD-5',
-      exportBankSyxTitle: 'Export populated Kits as concatenated 462-byte Kawai XD-5 .syx dumps',
       monitor: {
         byteCountText: '462 bytes',
         headerHtml:
@@ -756,8 +750,6 @@ export function createKitDriver({ getSingleName }) {
         selectOnlyLabel: 'Select Kit on XD-5',
         selectOnlyTitle: 'Send Program Change (64–79) to select this Kit on XD-5 without changing Scratch',
       },
-      archiveBrowserSubtitle:
-        'Audition Kits via borrowed Scratch slot K16 or pull Kits from .json / .syx dumps into K01–K15.',
       layout: {
         modules: [
           {
@@ -924,17 +916,22 @@ export function createKitDriver({ getSingleName }) {
     initTemplates: [
       {
         buttonId: 'btn-init-kit-std',
-        buttonLabel: 'Init Kit',
-        label: 'Init Kit',
-        title: 'Load a GM-style starter Drum Kit mapping (MIDI 35–60) into Kit Scratch',
+        label: 'Kit',
+        title: 'Load a GM-style starter Drum Kit mapping (MIDI 35–60) (/kit)',
         create: () => createInitKit('std'),
       },
       {
         buttonId: 'btn-init-kit-blank',
-        buttonLabel: 'Blank Kit',
-        label: 'Blank Kit',
-        title: 'Load a minimal Blank Kit (only C1 Kick active) into Kit Scratch',
+        label: 'Blank',
+        title: 'Load a minimal Blank Kit (only C1 Kick active) (/blank)',
         create: () => createInitKit('blank'),
+      },
+      {
+        id: 'silent',
+        buttonId: 'btn-init-kit-silent',
+        label: 'Silent',
+        title: 'Muted placeholder kit (/silent)',
+        create: () => createInitKit('silent'),
       },
     ],
 

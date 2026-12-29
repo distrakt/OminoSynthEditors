@@ -88,9 +88,9 @@ const maxJson = JSON.parse(maxJsonStr);
 assert(Array.isArray(maxJson.slots) && maxJson.slots.length === 19, 'MAX serialized JSON slots must be 19-element array');
 assert(typeof maxJson.slots[0].sysex === 'string' && maxJson.slots[0].sysex.length === 74, `Expected 74-char packed hex sysex, got ${maxJson.slots[0].sysex?.length}`);
 assert(maxJson.slots[0].sysex.startsWith('f001') && maxJson.slots[0].sysex.endsWith('f7'), 'MAX packed hex sysex framing invalid');
-assert(maxJson.slots[1].empty === true && maxJson.slots[1].sysex === '', 'MAX empty slot must serialize with empty sysex');
+assert(maxJson.slots[1].empty === false && maxJson.slots[1].name === '/silent' && maxJson.slots[1].sysex.length === 74, 'MAX /silent slot must serialize full packed sysex');
 const maxRt = maxBank.parseBankJson(maxJsonStr);
-assert(maxRt.slots[0].name === 'Init Saw' && maxRt.slots[0].empty === false && maxRt.slots[1].empty === true, 'MAX packed hex JSON round-trip failed');
+assert(maxRt.slots[0].name === '/saw' && maxRt.slots[0].empty === false && maxRt.slots[1].name === '/silent', 'MAX packed hex JSON round-trip failed');
 
 // Legacy object-keyed MAX JSON must reject cleanly in parseBankJson and reset safely in normalizeBank
 const legacyObjBank = { version: 1, synth: 'sci-max', name: 'old.json', slots: { 80: { name: 'Old', empty: false, params: {} } } };
@@ -128,11 +128,11 @@ const mJsonStr = m1000Bank.serializeBankJson(mB);
 const mRaw = JSON.parse(mJsonStr);
 assert(typeof mRaw.slots[0].sysex === 'string' && mRaw.slots[0].sysex.length === 550, `Expected 550-char packed hex sysex, got ${mRaw.slots[0].sysex?.length}`);
 assert(mRaw.slots[0].sysex.startsWith('f0100601') && mRaw.slots[0].sysex.endsWith('f7'), 'M1000 packed hex sysex framing invalid');
-assert(mRaw.slots[3].empty === true && mRaw.slots[3].sysex === '', 'M1000 empty slot must serialize with empty sysex');
+assert(mRaw.slots[3].empty === false && mRaw.slots[3].name === '/silent' && mRaw.slots[3].sysex.length === 550, 'M1000 /silent slot must serialize full packed sysex');
 assert(typeof mRaw.slots[0].created === 'string' && mRaw.slots[0].created.length > 0, 'M1000 slot created timestamp missing');
 const mParsed = m1000Bank.parseBankJson(mJsonStr);
 assert(mParsed.slots.length === 20 && mParsed.name === 'Test M1000', 'M1000 JSON round-trip');
-assert(mParsed.slots[0].synced === false && mParsed.slots[3].empty === true, 'M1000 parsed slots must start unsynced');
+assert(mParsed.slots[0].synced === false && mParsed.slots[3].name === '/silent', 'M1000 parsed slots must start unsynced and preserve /silent');
 
 // Verify cross-synth JSON rejection
 let wrongSynthRejected = false;

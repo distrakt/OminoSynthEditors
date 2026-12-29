@@ -16,6 +16,7 @@ export function createParamControls({
   getCompactBadgeText = null,
   getTooltip = (p, { badgeText, isSlider }) =>
     `${badgeText ? badgeText + ' ' : ''}${p.name}${p.hint ? ' — ' + p.hint : ''}${isSlider ? ' (Double-click to reset)' : ''}`,
+  getSliderRole = (p) => p.sliderRole || '',
   formatValue,
   getDefaultValue,
   getValue,
@@ -122,7 +123,25 @@ export function createParamControls({
         const input = document.createElement('input');
         input.type = 'range';
         input.className = 'max-slider';
-        if (p.bipolar || p.signed) input.classList.add('bipolar');
+        const isBipolar = Boolean(p.bipolar || p.signed);
+        if (isBipolar) input.classList.add('bipolar');
+        const sliderRole = getSliderRole(p, id);
+        if (sliderRole) {
+          if (
+            sliderRole === 'env-a' ||
+            sliderRole === 'env-d' ||
+            sliderRole === 'env-s' ||
+            sliderRole === 'env-r' ||
+            sliderRole === 'cutoff' ||
+            sliderRole === 'resonance' ||
+            sliderRole === 'level'
+          ) {
+            input.classList.add('has-thumb-glyph', `thumb-${sliderRole}`);
+          }
+          if (!isBipolar && (sliderRole === 'level' || sliderRole === 'env-s')) {
+            input.classList.add('slider-level');
+          }
+        }
         input.id = domId;
         input.min = String(p.min);
         input.max = String(p.max);

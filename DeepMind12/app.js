@@ -559,23 +559,13 @@ const engine = createEditorEngine({
     brandAccent: 'DEEPMIND 12',
     subtitle: '12-Voice Analog Poly & 4-Slot FX · Web MIDI SysEx & NRPN Editor',
     midiInTitle: 'Connect to DeepMind 12 MIDI OUT / USB (for Fetch, App Notify & Follow Knobs)',
-    midiOutTitle: 'Connect to DeepMind 12 MIDI IN / USB',
     midiChannelTitle: 'MIDI Channel (1–16) for NRPN live editing, Qwerty Play & Program Changes',
     initialLedDigits: 'A001',
     patchNameTitle: 'Program name (first 16 ASCII chars stored on DeepMind 12; full name kept in your group file)',
     fetchBtnTitle: "Fetch any program (A001–H128) or DeepMind 12's live Edit Buffer into the scratch patch",
     resendBtnTitle: "Re-send the scratch patch to DeepMind 12's live Edit Buffer (04H)",
     storeToBtnTitle: 'Choose any DeepMind 12 slot (A001–H128) to save or store the scratch patch',
-    followKnobsTitle: 'Animate sliders live when moving faders or menus on DeepMind 12 (via NRPN)',
-    importSyxTitle: 'Import a single or multi-program DeepMind 12 .syx file into the scratch patch',
     initialStatusText: 'Ready · Edit Buffer (04H) + NRPN live',
-    sidebarAriaLabel: '16-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (16 SLOTS)',
-    filenamePlaceholder: 'deepmind12-a001-a016.json',
-    rangeSelectTitle: 'Switch to any 16-slot DeepMind 12 range (A001–H128)',
-    storeBankTitle: 'Store all populated slots in this 16-slot group to DeepMind 12 (Option-click to Store Group To… a different range)',
-    fetchBankTitle: 'Fetch all 16 slots in the current bank range from DeepMind 12',
-    exportBankSyxTitle: 'Export populated slots in this group as a multi-program .syx file',
     monitor: {
       byteCountText: '289 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (Edit Buffer <code>04H</code> &middot; 245B packed to 280B 7-bit)',
@@ -588,7 +578,7 @@ const engine = createEditorEngine({
       hintHtml: 'Preserves all 242 program bytes losslessly (including 8-bus Mod Matrix, 32-step Control Sequencer, 4 FX slots, and Env Curves) and stores the first 16 ASCII characters of the name.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all non-empty slots in this 16-slot group to any DeepMind 12 bank range (A001–H128).',
+      subtitle: 'Write all populated slots in this patch group to a DeepMind 12 slot range (A001–H128).',
       hintHtml: 'Paces writes cleanly across the selected 16-slot range.',
     },
     fetchDialog: {
@@ -600,7 +590,6 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Send Bank Select (CC0/CC32) + Program Change to DeepMind 12 without changing Scratch',
       editBufTitle: 'Request current live Edit Buffer (03H)',
     },
-    archiveBrowserSubtitle: 'Audition patches straight into the DeepMind 12 Edit Buffer (04H) or pull favorites from .json / .syx files into your active 16-slot group.',
     setupGuide: {
       title: 'Behringer DeepMind 12 — Front-Panel Setup',
       intro: 'Quick checks under GLOBAL → CONNECTIVITY on your DeepMind 12:',
@@ -846,9 +835,10 @@ const engine = createEditorEngine({
   ],
 
   initTemplates: [
-    { buttonId: 'btn-init-saw', label: 'Init Saw', title: 'Clean 1-Oscillator Sawtooth init (FX bypassed)', create: () => createInitPatch('saw') },
-    { buttonId: 'btn-init-juno', label: 'Init Juno', title: 'Classic Juno Saw+PWM+Sub + Chorus-D init', create: () => createInitPatch('juno') },
-    { buttonId: 'btn-init-pad', label: 'Init Pad', title: 'Warm dual-oscillator Pad + Stereo Chorus + Hall Reverb', create: () => createInitPatch('pad') },
+    { buttonId: 'btn-init-saw', label: 'Saw', title: 'Clean 1-Oscillator Sawtooth (FX bypassed) (/saw)', create: () => createInitPatch('saw') },
+    { buttonId: 'btn-init-juno', label: 'Juno', title: 'Classic Juno Saw+PWM+Sub + Chorus-D (/juno)', create: () => createInitPatch('juno') },
+    { buttonId: 'btn-init-pad', label: 'Pad', title: 'Warm dual-oscillator Pad + Stereo Chorus + Hall Reverb (/pad)', create: () => createInitPatch('pad') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder program (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

@@ -245,15 +245,7 @@ const engine = createEditorEngine({
     fetchBtnTitle: 'Fetch any Internal Single (A-1–D-16) from K4/K4r into the scratch patch',
     resendBtnTitle: 'Re-send the scratch patch to the K4/K4r Single Edit Buffer (23H)',
     storeToBtnTitle: 'Choose any Internal Single slot (A-1–D-16) to save or store the scratch patch',
-    importSyxTitle: 'Import a K4/K4r Single (.syx 20H/23H) or 64-patch Block/All dump (21H/22H) into the scratch patch',
     initialStatusText: 'Ready · Edit Buffer (23H) live',
-    sidebarAriaLabel: '16-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (16 SLOTS)',
-    filenamePlaceholder: 'k4r-a-1-a-16.json',
-    rangeSelectTitle: 'Switch to any 16-slot Internal Single bank (Bank A–D)',
-    storeBankTitle: 'Store all populated slots in this 16-slot bank to K4/K4r Internal memory (Option-click to Store Group To… a different bank)',
-    fetchBankTitle: 'Fetch all 16 slots in the current bank (A–D) from K4/K4r',
-    exportBankSyxTitle: 'Export populated slots in this bank as concatenated 140-byte K4/K4r .syx dumps',
     monitor: {
       byteCountText: '140 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (Edit Buffer <code>23H</code> &middot; Checksum <code>s130</code> = <code id="sysex-checksum">--</code>)',
@@ -266,8 +258,8 @@ const engine = createEditorEngine({
       hintHtml: 'Ensure <strong>INT PROTECT = OFF</strong> and <strong>RCV EXCL = ON</strong> on the K4/K4r. Stores all 131 bytes losslessly and keeps the first 10 ASCII characters of the patch name.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all populated slots in this 16-slot group to any K4/K4r Internal bank (A–D).',
-      hintHtml: 'Ensure Internal Memory Protect is OFF on the K4/K4r. Paces 20H writes cleanly across the 16-slot bank.',
+      subtitle: 'Write all populated slots in this patch group to a K4/K4r slot range (Bank A–D).',
+      hintHtml: 'Ensure Internal Memory Protect is OFF on the K4/K4r. Paces 20H writes cleanly across the 16-slot range.',
     },
     fetchDialog: {
       title: 'Fetch from K4/K4r',
@@ -277,7 +269,6 @@ const engine = createEditorEngine({
       selectOnlyLabel: 'Select on K4r',
       selectOnlyTitle: 'Send Program Change (0–63) to K4/K4r without changing Scratch',
     },
-    archiveBrowserSubtitle: 'Audition patches straight into the K4/K4r Edit Buffer (23H) or pull favorites from .json / .syx bank dumps into your active 16-slot bank.',
     setupGuide: {
       title: 'Kawai K4 / K4r — Front-Panel Setup',
       intro: 'Check these settings in the K4/K4r SYSTEM menu before editing or storing:',
@@ -465,9 +456,10 @@ const engine = createEditorEngine({
   ],
 
   initTemplates: [
-    { buttonId: 'btn-init-saw', label: 'Init Saw', title: 'Clean 1-Source Sawtooth init (Normal 16-voice mode)', create: () => createInitPatch('saw') },
-    { buttonId: 'btn-init-brass', label: 'Init Brass', title: '2-Source detuned Poly Brass init', create: () => createInitPatch('brass') },
-    { buttonId: 'btn-init-pad', label: 'Init Pad', title: '2-Source Strings + Syn Voice Pad with LFO filter shimmer', create: () => createInitPatch('pad') },
+    { buttonId: 'btn-init-saw', label: 'Saw', title: 'Clean 1-Source Sawtooth (Normal 16-voice mode) (/saw)', create: () => createInitPatch('saw') },
+    { buttonId: 'btn-init-brass', label: 'Brass', title: '2-Source detuned Poly Brass (/brass)', create: () => createInitPatch('brass') },
+    { buttonId: 'btn-init-pad', label: 'Pad', title: '2-Source Strings + Syn Voice Pad with LFO filter shimmer (/pad)', create: () => createInitPatch('pad') },
+    { id: 'silent', buttonId: 'btn-init-silent', label: 'Silent', title: 'Muted placeholder patch (/silent)', create: () => createInitPatch('silent') },
   ],
 
   oneOscMode: {

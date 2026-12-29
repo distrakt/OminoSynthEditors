@@ -166,14 +166,14 @@ const tplSnare = createInitPatch('snare');
 for (let i = 0; i < 64; i++) blockBytes.set(tplSnare.bytes, 8 + i * RAW_SINGLE_BYTES);
 blockBytes[blockBytes.length - 1] = 0xf7;
 const decBlock = decodeBlockSinglesSysEx(blockBytes);
-assert(decBlock && decBlock.length === 64 && decBlock[0].name === 'Init Snare', '21H 64-Single decode failed');
+assert(decBlock && decBlock.length === 64 && decBlock[0].name === '/snare', '21H 64-Single decode failed');
 
 const allBytes = new Uint8Array(9 + 64 * RAW_SINGLE_BYTES + 16 * 453 + 16 * 9);
 allBytes.set([0xf0, 0x40, 0x00, 0x22, 0x00, 0x06, 0x00, 0x00], 0);
 for (let i = 0; i < 64; i++) allBytes.set(tplSnare.bytes, 8 + i * RAW_SINGLE_BYTES);
 allBytes[allBytes.length - 1] = 0xf7;
 const decAll = decodeBlockSinglesSysEx(allBytes);
-assert(decAll && decAll.length === 64 && decAll[63].name === 'Init Snare', '22H All Dump decode failed');
+assert(decAll && decAll.length === 64 && decAll[63].name === '/snare', '22H All Dump decode failed');
 
 // 7. Verify Bank Store: 4 banks (A..C=16 slots, D=15 slots), JSON & .syx round-trip, cross-synth guard
 assert(RAM_GROUPS.length === 4, 'Expected 4 XD-5 RAM banks');
@@ -183,12 +183,12 @@ assert(slotToHardwareAddress(3, 14).code === 'D-15' && slotToHardwareAddress(3, 
 const bankA = createEmptyBank('Test XD-5 Bank', 0);
 const jsonStr = serializeBankJson(bankA);
 const parsed = parseBankJson(jsonStr);
-assert(parsed.slots.filter((s) => !s.empty).length === 3, 'Expected 3 seeded Init slots after JSON round-trip');
+assert(parsed.slots[0].name === '/kick' && parsed.slots[3].name === '/silent', 'Expected /kick + /silent slots after JSON round-trip');
 
 const bankSyx = encodeBankSysEx(bankA);
-assert(bankSyx.length === 3 * SYSEX_LENGTH, `Expected 312B bank syx, got ${bankSyx.length}`);
+assert(bankSyx.length === 16 * SYSEX_LENGTH, `Expected ${16 * SYSEX_LENGTH}B bank syx, got ${bankSyx.length}`);
 const multiDec = decodeMultiSysEx(bankSyx);
-assert(multiDec.length === 3, 'decodeMultiSysEx count mismatch');
+assert(multiDec.length === 16, 'decodeMultiSysEx count mismatch');
 const importedD = bankFromSysExPatches(decodeMultiSysEx(blockBytes), 'Block Bank D', 3);
 assert(importedD.slots.slice(0, 15).every((s) => !s.empty), 'Block import into Bank D (15 slots) failed');
 
@@ -250,11 +250,11 @@ kitBlock.set([0xf0, 0x40, 0x00, 0x21, 0x00, 0x06, 0x00, 0x40], 0);
 for (let i = 0; i < 16; i++) kitBlock.set(initKit.bytes, 8 + i * RAW_KIT_BYTES);
 kitBlock[kitBlock.length - 1] = 0xf7;
 const decKitBlock = decodeBlockKitsSysEx(kitBlock);
-assert(decKitBlock && decKitBlock.length === 16 && decKitBlock[0].name === 'Init Kit', '21H 16-Kit decode failed');
+assert(decKitBlock && decKitBlock.length === 16 && decKitBlock[0].name === '/kit', '21H 16-Kit decode failed');
 
 for (let i = 0; i < 16; i++) allBytes.set(initKit.bytes, 8 + 64 * RAW_SINGLE_BYTES + i * RAW_KIT_BYTES);
 const decKitAll = decodeBlockKitsSysEx(allBytes);
-assert(decKitAll && decKitAll.length === 16 && decKitAll[15].name === 'Init Kit', '22H All-Dump Kit decode failed');
+assert(decKitAll && decKitAll.length === 16 && decKitAll[15].name === '/kit', '22H All-Dump Kit decode failed');
 
 // Output Patch 18B 20H & 10H P62 (verified HW range: 0..14 = L7..Center..R7, 15..20 = Ind I1..I6)
 const outPatch = createInitOutputPatch();
@@ -285,10 +285,16 @@ assert(outReq.length === 9 && outReq[6] === 0x01 && outReq[7] === 5, 'Output 00H
 const kitBank = kitStore.createEmptyBank('Test Kits');
 const kitJson = kitStore.serializeBankJson(kitBank);
 const parsedKitBank = kitStore.parseBankJson(kitJson);
-assert(parsedKitBank.slots.length === 15 && kitStore.countPopulatedSlots(parsedKitBank) === 1, 'Kit JSON round-trip mismatch');
+assert(
+  parsedKitBank.slots.length === 15 &&
+    parsedKitBank.slots[0].name === '/kit' &&
+    parsedKitBank.slots[1].name === '/silent' &&
+    kitStore.countPopulatedSlots(parsedKitBank) === 0,
+  'Kit JSON round-trip mismatch'
+);
 const kitBankSyx = kitStore.encodeBankSysEx(kitBank);
-assert(kitBankSyx.length === KIT_SYSEX_LENGTH, 'Kit bank syx length mismatch');
-assert(kitStore.decodeMultiSysEx(kitBankSyx).length === 1, 'Kit decodeMultiSysEx mismatch');
+assert(kitBankSyx.length === 15 * KIT_SYSEX_LENGTH, 'Kit bank syx length mismatch');
+assert(kitStore.decodeMultiSysEx(kitBankSyx).length === 15, 'Kit decodeMultiSysEx mismatch');
 
 let kitRejectedSingle = false;
 try {

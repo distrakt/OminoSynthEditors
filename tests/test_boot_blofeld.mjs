@@ -206,8 +206,8 @@ if (!docDot.classList.contains('doc-dot') || !docDot.classList.contains('dirty')
 }
 const synthStrip = elementsById.get('bank-synth-strip');
 const synthStripText = elementsById.get('bank-synth-strip-text');
-if (!synthStrip.classList.contains('differs') || synthStripText.textContent !== '3 not in synth') {
-  throw new Error(`Expected synth strip "3 not in synth" differs, got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+if (!synthStrip.classList.contains('differs') || synthStripText.textContent !== '16 not in synth') {
+  throw new Error(`Expected synth strip "16 not in synth" differs, got "${synthStrip.className}" / "${synthStripText.textContent}"`);
 }
 if (ramSelect.children.length !== 64) throw new Error(`Expected 64 RAM groups, got ${ramSelect.children.length}`);
 if (chSelect.children.length !== 16) throw new Error(`Expected 16 MIDI channels, got ${chSelect.children.length}`);
@@ -254,8 +254,8 @@ if (!d1AfterSynth.synthDot.classList.contains('synced') || !d1AfterSynth.compDot
 if (sentMidi.length !== sentBeforeSlot1 + 1 || sentMidi[sentBeforeSlot1].length !== 392) {
   throw new Error('Clicking red Synth dot should transmit one 392B SNDD');
 }
-if (synthStripText.textContent !== '2 of 3 not in synth') {
-  throw new Error(`Expected synth strip "2 of 3 not in synth", got "${synthStripText.textContent}"`);
+if (synthStripText.textContent !== '15 of 16 not in synth') {
+  throw new Error(`Expected synth strip "15 of 16 not in synth", got "${synthStripText.textContent}"`);
 }
 
 // Verify dynamic FX 2 visibility

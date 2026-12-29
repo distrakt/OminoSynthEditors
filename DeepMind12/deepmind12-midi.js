@@ -335,12 +335,12 @@ const DIRECT_PARAMETERS = [
 
   // ---- OSC 2, NOISE & PORTAMENTO (Hero) ----
   { key: 'osc2range', name: 'OSC 2 Range', shortName: 'Range', byte: 15, min: 0, max: 2, control: 'segmented', options: OSC_RANGES, container: 'ctrl-osc2', hint: "OSC 2 octave range (16', 8', 4')" },
-  { key: 'osc2level', name: 'OSC 2 Level', shortName: 'OSC 2 Level', byte: 26, min: 0, max: 255, control: 'slider', container: 'ctrl-osc2', hint: 'OSC 2 output level (Off to 0 dB)' },
+  { key: 'osc2level', name: 'OSC 2 Level', shortName: 'OSC 2 Level', byte: 26, min: 0, max: 255, control: 'slider', sliderRole: 'level', container: 'ctrl-osc2', hint: 'OSC 2 output level (Off to 0 dB)' },
   { key: 'osc2pitch', name: 'OSC 2 Pitch', shortName: 'OSC 2 Pitch', byte: 27, min: 0, max: 255, bipolar: true, control: 'slider', formatValue: formatOsc2Pitch, container: 'ctrl-osc2', hint: 'OSC 2 pitch offset (−12 to +12 semitones)' },
   { key: 'osc2tmodsrc', name: 'OSC 2 Tone Mod Src', shortName: 'ToneMod Src', byte: 17, min: 0, max: 5, control: 'slider', options: PWM_SOURCES, container: 'ctrl-osc2', hint: 'Manual tone or modulation source for OSC 2 Tone Mod' },
   { key: 'osc2tmoddepth', name: 'OSC 2 Tone Mod', shortName: 'Tone Mod', byte: 28, min: 0, max: 255, control: 'slider', container: 'ctrl-osc2', hint: 'OSC 2 Tone Mod width/depth' },
   { key: 'oscsync', name: 'OSC Sync', shortName: 'Hard Sync', byte: 20, min: 0, max: 1, control: 'toggle', container: 'ctrl-osc2', hint: 'Hard-sync OSC 2 to OSC 1' },
-  { key: 'noiselevel', name: 'Noise Level', shortName: 'Noise Level', byte: 33, min: 0, max: 255, control: 'slider', container: 'ctrl-osc2', hint: 'Analog pink noise level' },
+  { key: 'noiselevel', name: 'Noise Level', shortName: 'Noise Level', byte: 33, min: 0, max: 255, control: 'slider', sliderRole: 'level', container: 'ctrl-osc2', hint: 'Analog pink noise level' },
   { key: 'portatime', name: 'Portamento Time', shortName: 'Portamento', byte: 34, min: 0, max: 255, control: 'slider', container: 'ctrl-osc2', hint: 'Polyphonic portamento glide time (0–10 s)' },
 
   // ---- VCA ENVELOPE & VOICE (Hero) ----
@@ -348,7 +348,7 @@ const DIRECT_PARAMETERS = [
   { key: 'vcadecay', name: 'VCA Decay', shortName: 'Decay', byte: 54, min: 0, max: 255, control: 'slider', container: 'ctrl-env-vca' },
   { key: 'vcasustain', name: 'VCA Sustain', shortName: 'Sustain', byte: 55, min: 0, max: 255, control: 'slider', container: 'ctrl-env-vca' },
   { key: 'vcarelease', name: 'VCA Release', shortName: 'Release', byte: 56, min: 0, max: 255, control: 'slider', container: 'ctrl-env-vca' },
-  { key: 'vcalevel', name: 'VCA Level', shortName: 'VCA Level', byte: 80, min: 0, max: 255, control: 'slider', formatValue: formatVcaDb, container: 'ctrl-amp', hint: 'Program master VCA level (−12 to +6 dB)' },
+  { key: 'vcalevel', name: 'VCA Level', shortName: 'VCA Level', byte: 80, min: 0, max: 255, control: 'slider', sliderRole: 'level', formatValue: formatVcaDb, container: 'ctrl-amp', hint: 'Program master VCA level (−12 to +6 dB)' },
   { key: 'vcavel', name: 'VCA Velocity', shortName: 'Vel → VCA', byte: 82, min: 0, max: 255, control: 'slider', container: 'ctrl-amp', hint: 'Keyboard velocity sensitivity of VCA' },
   { key: 'vcapanspread', name: 'VCA Pan Spread', shortName: 'Pan Spread', byte: 83, min: 0, max: 255, bipolar: true, control: 'slider', formatValue: formatSigned128, container: 'ctrl-amp', hint: 'Stereo voice spread (−128 to +127)' },
   { key: 'polymode', name: 'Polyphony Mode', shortName: 'Poly Mode', byte: 85, min: 0, max: 12, control: 'slider', options: POLY_MODES, container: 'ctrl-amp', hint: '12-voice Poly, Unison 2–12, Mono 1–6, Poly 6/8' },
@@ -368,8 +368,8 @@ const DIRECT_PARAMETERS = [
   { key: 'lfo2arpsync', name: 'LFO 2 Arp Sync', shortName: 'Arp Sync', byte: 11, min: 0, max: 1, control: 'toggle', container: 'ctrl-lfo2' },
 
   // ---- VCF, HPF & VCF ENV (Hero) ----
-  { key: 'vcffreq', name: 'VCF Frequency', shortName: 'Cutoff', byte: 39, min: 0, max: 255, control: 'slider', container: 'ctrl-vcf', hint: 'Analog 2/4-pole low-pass filter cutoff (50 Hz – 20 kHz)' },
-  { key: 'vcfres', name: 'VCF Resonance', shortName: 'Resonance', byte: 41, min: 0, max: 255, control: 'slider', container: 'ctrl-vcf', hint: 'VCF resonance (self-oscillates with calibrated tracking)' },
+  { key: 'vcffreq', name: 'VCF Frequency', shortName: 'Cutoff', byte: 39, min: 0, max: 255, control: 'slider', sliderRole: 'cutoff', container: 'ctrl-vcf', hint: 'Analog 2/4-pole low-pass filter cutoff (50 Hz – 20 kHz)' },
+  { key: 'vcfres', name: 'VCF Resonance', shortName: 'Resonance', byte: 41, min: 0, max: 255, control: 'slider', sliderRole: 'resonance', container: 'ctrl-vcf', hint: 'VCF resonance (self-oscillates with calibrated tracking)' },
   { key: 'vcfenvdepth', name: 'VCF Env Depth', shortName: 'Env Depth', byte: 42, min: 0, max: 255, control: 'slider', container: 'ctrl-vcf' },
   { key: 'vcflfodepth', name: 'VCF LFO Depth', shortName: 'LFO Depth', byte: 45, min: 0, max: 255, control: 'slider', container: 'ctrl-vcf' },
   { key: 'vcfkybd', name: 'VCF Kybd Track', shortName: 'Kybd Track', byte: 49, min: 0, max: 255, control: 'slider', container: 'ctrl-vcf' },
@@ -745,20 +745,31 @@ function createBaseBytes() {
   b[240] = 0;
   b[241] = 128;
 
-  writeNameToBytes(b, 'Init Saw');
+  writeNameToBytes(b, '/saw');
   return b;
 }
 
 export function createInitPatch(template = 'saw') {
   const patch = {
-    name: 'Init Saw',
+    name: '/saw',
     protoVer: DEFAULT_PROTO_VER,
     bytes: createBaseBytes(),
   };
   const set = (key, val) => setParamValue(patch, PARAM_BY_KEY.get(key), val);
 
-  if (template === 'juno') {
-    patch.name = 'Init Juno';
+  if (template === 'silent') {
+    patch.name = '/silent';
+    set('osc1saw', 0);
+    set('osc1pulse', 0);
+    set('osc2level', 0);
+    set('noiselevel', 0);
+    set('vcffreq', 0);
+    set('vcalevel', 0);
+    set('vcasustain', 0);
+    set('progcategory', 0);
+    writeNameToBytes(patch.bytes, patch.name);
+  } else if (template === 'juno') {
+    patch.name = '/juno';
     set('osc1saw', 1);
     set('osc1pulse', 1);
     set('osc1pwmsrc', 1);  // LFO 1
@@ -787,7 +798,7 @@ export function createInitPatch(template = 'saw') {
     set('progcategory', 5); // Poly
     writeNameToBytes(patch.bytes, patch.name);
   } else if (template === 'pad') {
-    patch.name = 'Init Pad';
+    patch.name = '/pad';
     set('osc1saw', 1);
     set('osc1pulse', 1);
     set('osc1pwmsrc', 1);
@@ -823,7 +834,7 @@ export function createInitPatch(template = 'saw') {
     set('progcategory', 2); // Pad
     writeNameToBytes(patch.bytes, patch.name);
   } else {
-    writeNameToBytes(patch.bytes, 'Init Saw');
+    writeNameToBytes(patch.bytes, '/saw');
   }
   return patch;
 }

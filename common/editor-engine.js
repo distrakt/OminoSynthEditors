@@ -20,6 +20,7 @@ import { createParamControls } from './param-controls.js';
 import { createArchiveBrowser } from './archive-browser.js';
 import { createGroupFileIO } from './group-file-io.js';
 import { createGroupSidebar, suggestGroupFilename } from './group-sidebar.js';
+import { isDisposablePatchName } from './bank-store-factory.js';
 import { mountEditorChrome, mountMultiModeChrome } from './editor-chrome.js';
 import { createSelfTestRunner } from './hardware-selftest.js';
 
@@ -299,6 +300,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     patchNameInput: document.getElementById(nameInputId),
     btnFetchFrom: byId('btn-fetch-from'),
     btnResend: byId('btn-resend'),
+    btnResendParams: optById('btn-resend-params'),
     btnStoreOrigin: byId('btn-store-origin'),
     storeOriginLabel: byId('store-origin-label'),
     btnStoreTo: byId('btn-store-to'),
@@ -318,6 +320,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     btnOctUp: byId('btn-oct-up'),
     chkFollowKnobs: supportsFollowKnobs ? byId('chk-follow-knobs') : null,
     followKnobsLabel: supportsFollowKnobs ? byId('follow-knobs-label') : null,
+    initMenu: optPaneById('init-menu'),
+    btnInitMenu: optPaneById('btn-init-menu'),
     btnRandomize: byId('btn-randomize'),
     btnImportSyx: byId('btn-import-syx'),
     btnExportSyx: byId('btn-export-syx'),
@@ -333,6 +337,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     ramGroupSelect: supportsRanges ? byId('ram-group-select') : null,
     btnSendBank: byId('btn-send-bank'),
     btnFetchBank: byId('btn-fetch-bank'),
+    btnStoreGroupTo: optPaneById('btn-store-group-to'),
     bankSynthStrip: byId('bank-synth-strip'),
     bankSynthStripText: byId('bank-synth-strip-text'),
     bankProgressBar: byId('bank-progress-bar'),
@@ -343,6 +348,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     btnBankOpen: byId('btn-bank-open'),
     btnBankSave: byId('btn-bank-save'),
     btnBankSaveAs: byId('btn-bank-save-as'),
+    btnBankRevert: optPaneById('btn-bank-revert'),
     btnBankExportSyx: byId('btn-bank-export-syx'),
     btnOpenBrowser: byId('btn-open-browser'),
     fileOpenBank: byId('file-open-bank'),
@@ -364,10 +370,13 @@ export function createEditorEngine(driver, hostCtx = null) {
     btnStoreCancel: byId('btn-store-cancel'),
     btnStoreSubmit: byId('btn-store-submit'),
 
-    storeGroupDialog: supportsStoreToRange ? byId('store-group-dialog') : null,
-    storeGroupForm: supportsStoreToRange ? byId('store-group-form') : null,
+    storeGroupDialog: byId('store-group-dialog'),
+    storeGroupForm: byId('store-group-form'),
     storeGroupRangeSelect: supportsStoreToRange ? byId('store-group-range-select') : null,
-    btnStoreGroupCancel: supportsStoreToRange ? byId('btn-store-group-cancel') : null,
+    storeGroupSummary: optPaneById('store-group-summary'),
+    storeGroupScratchNote: optPaneById('store-group-scratch-note'),
+    btnStoreGroupCancel: byId('btn-store-group-cancel'),
+    btnStoreGroupSubmit: optPaneById('btn-store-group-submit'),
 
     fetchDialog: byId('fetch-dialog'),
     btnFetchClose: byId('btn-fetch-close'),
@@ -1455,6 +1464,15 @@ export function createEditorEngine(driver, hostCtx = null) {
   });
 
   // ==================== PARAMETER CONTROLS ====================
+  const envStageRoles = new Map();
+  const ENV_STAGE_NAMES = ['env-a', 'env-d', 'env-s', 'env-r'];
+  for (const spec of envSpecs) {
+    if (Array.isArray(spec.keys) && spec.keys.length === 4) {
+      spec.keys.forEach((k, idx) => {
+        if (k != null && !envStageRoles.has(k)) envStageRoles.set(k, ENV_STAGE_NAMES[idx]);
+      });
+    }
+  }
   const defaultResetPatch = patchApi.createDefault();
   const paramControls = createParamControls({
     parameters: paramsApi.list,
@@ -1464,6 +1482,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     getBadgeText: paramsApi.getBadgeText,
     getCompactBadgeText: paramsApi.getCompactBadgeText,
     getTooltip: paramsApi.getTooltip,
+    getSliderRole: (p, id) => p.sliderRole || envStageRoles.get(id) || '',
     formatValue: (p, val) => paramsApi.formatValue(p, val, displayedPatch()),
     getDefaultValue: (p) => paramsApi.getDefaultValue(p, defaultResetPatch),
     getValue: (id) => paramsApi.getValue(state.patch, id),
@@ -1618,6 +1637,58 @@ export function createEditorEngine(driver, hostCtx = null) {
     el.deepDrawer?.classList.toggle('editor-comparing', active);
   }
 
+  let replaceAltHeld = false;
+
+  function isSilentTemplate(tmpl) {
+    return Boolean(
+      tmpl &&
+        (tmpl.id === 'silent' || /^\/?silent$/i.test(String(tmpl.label || tmpl.buttonLabel || '').trim()))
+    );
+  }
+
+  function formatInitSlashName(tmpl) {
+    const raw = String(tmpl?.buttonLabel || tmpl?.label || 'init')
+      .trim()
+      .replace(/^\/+/, '')
+      .replace(/^init\s+/i, '')
+      .trim();
+    return `/${(raw || 'init').toLowerCase()}`;
+  }
+
+  function createSilentPatch() {
+    const silentTmpl = initTemplates.find(isSilentTemplate);
+    const p = silentTmpl ? silentTmpl.create() : patchApi.createDefault();
+    const targetName = silentTmpl ? '/silent' : '/init';
+    patchApi.setName(p, targetName);
+    return p;
+  }
+
+  function makeSilentSlot(slotKey) {
+    const blank = bankStore.makeBlankSlot(slotKey);
+    const p = createSilentPatch();
+    const nm = patchApi.getName(p) || '/silent';
+    bankStore.setSlotPatch(blank, p);
+    blank.name = nm;
+    blank.empty = false;
+    blank.synced = false;
+    blank.diskSynced = false;
+    return blank;
+  }
+
+  function refreshInitPrompts() {
+    const disposable = isDisposablePatchName(displayedPatchName());
+    const forceArmed = replaceAltHeld && !disposable;
+    el.btnInitMenu?.classList.toggle('init-suggested', disposable);
+    el.btnRandomize?.classList.toggle('init-suggested', disposable);
+    el.btnInitMenu?.classList.toggle('force-replace', forceArmed);
+    el.btnRandomize?.classList.toggle('force-replace', forceArmed);
+    if (el.initMenu) {
+      el.initMenu.querySelectorAll?.('.init-menu-item')?.forEach((item) => {
+        item.classList.toggle('force-replace', forceArmed);
+      });
+    }
+  }
+
   function refreshOriginDisplay() {
     const o = state.origin;
     const led = addressing.formatOriginLed(o);
@@ -1645,6 +1716,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (document.activeElement !== el.patchNameInput) {
       el.patchNameInput.value = displayedPatchName() || '';
     }
+    refreshInitPrompts();
     refreshSysExPreview();
   }
 
@@ -1747,6 +1819,12 @@ export function createEditorEngine(driver, hostCtx = null) {
     refreshSysExPreview();
 
     if (changed) {
+      const curName = currentPatchName();
+      if (isDisposablePatchName(curName)) {
+        const promoted = curName.replace(/^\/+/, '').trim() || 'Untitled';
+        patchApi.setName(state.patch, promoted);
+        if (el.patchNameInput) el.patchNameInput.value = promoted;
+      }
       const wasDirty = state.scratchDirty;
       state.scratchDirty = isScratchModified();
       refreshOriginDisplay();
@@ -1770,6 +1848,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     guardUnsavedGroup,
     beforeSave,
     confirmClearSlot,
+    confirmReplaceScratch,
+    confirmRevertFile,
   } = createUnsavedGuards(promptUnsaved, {
     synthName: meta.synthName,
     isScratchDirty: () => state.scratchDirty,
@@ -1791,7 +1871,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       let n = 0;
       for (const key of bankStore.getSlotKeys(state.workingBank)) {
         const s = bankStore.getSlot(state.workingBank, key);
-        if (s && ((!s.empty && !s.synced) || (s.empty && s.synthNeedsClear))) n++;
+        if (s && !s.synced) n++;
       }
       return n;
     },
@@ -1843,9 +1923,9 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (!skipConfirm && !(await guardUnsavedChanges(`load ${slotMeta.code}`))) return;
 
     const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
-    const displayName = slot.empty ? '' : slot.name || rawPatch.name || '';
+    const displayName = slot.name || rawPatch.name || '/silent';
     patchApi.setName(rawPatch, displayName);
-    const origin = addressing.addressToOrigin(slotMeta.addr, displayName, { isEmpty: Boolean(slot.empty) });
+    const origin = addressing.addressToOrigin(slotMeta.addr, displayName, { isEmpty: false });
     loadIntoScratch(rawPatch, origin, {
       sendToSynth,
       statusMsg: `Loaded ${origin.label} into Scratch`,
@@ -1857,7 +1937,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     const slotA = bankStore.getSlot(state.workingBank, fromKey);
     const slotB = bankStore.getSlot(state.workingBank, toKey);
     if (!slotA || !slotB) return;
-    const hadNonEmpty = !slotA.empty || !slotB.empty;
     const now = new Date().toISOString();
     bankStore.setSlot(state.workingBank, fromKey, slotB);
     bankStore.setSlot(state.workingBank, toKey, slotA);
@@ -1867,10 +1946,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     nextB.synced = false;
     nextA.diskSynced = false;
     nextB.diskSynced = false;
-    nextA.synthNeedsClear = Boolean(hadNonEmpty && nextA.empty);
-    nextB.synthNeedsClear = Boolean(hadNonEmpty && nextB.empty);
-    if (!nextA.empty) nextA.updated = now;
-    if (!nextB.empty) nextB.updated = now;
+    nextA.updated = now;
+    nextB.updated = now;
     markBankModified(true);
     renderBankSidebar();
     const metaA = addressing.getSlotMeta(state.workingBank, fromKey);
@@ -1879,9 +1956,7 @@ export function createEditorEngine(driver, hostCtx = null) {
   }
 
   function storeScratchToAddress(addr, customName = null, { writeToSynth = true } = {}) {
-    const rawName = (customName !== null ? String(customName) : currentPatchName()).trim().slice(0, 40);
-    const markingEmpty = Boolean(patchApi.isEmptyName?.(rawName));
-    const cleanName = markingEmpty ? '' : rawName;
+    const cleanName = (customName !== null ? String(customName) : currentPatchName()).trim().slice(0, 40);
 
     patchApi.setName(state.patch, cleanName);
 
@@ -1891,34 +1966,25 @@ export function createEditorEngine(driver, hostCtx = null) {
 
     const hwPatch = patchApi.prepareHardwarePatch
       ? patchApi.prepareHardwarePatch(patchApi.clone(state.patch), {
-          isEmpty: markingEmpty,
+          isEmpty: false,
           name: cleanName,
         })
       : patchApi.clone(state.patch);
 
     const finalize = (sentHw) => {
-      const origin = addressing.addressToOrigin(addr, cleanName, { isEmpty: markingEmpty });
+      const origin = addressing.addressToOrigin(addr, cleanName, { isEmpty: false });
       const code = addressing.formatOriginCode(origin);
 
       if (inGroup) {
         const slot = bankStore.getSlot(state.workingBank, slotKey);
         const now = new Date().toISOString();
-        if (markingEmpty) {
-          const blank = bankStore.makeBlankSlot(slotKey);
-          blank.synced = sentHw;
-          blank.diskSynced = false;
-          blank.synthNeedsClear = !sentHw;
-          bankStore.setSlot(state.workingBank, slotKey, blank);
-        } else {
-          bankStore.setSlotPatch(slot, patchApi.clone(state.patch));
-          slot.name = cleanName || slot.name || `Patch ${code}`;
-          if (!slot.created || slot.empty) slot.created = now;
-          slot.updated = now;
-          slot.empty = false;
-          slot.synced = sentHw;
-          slot.diskSynced = false;
-          slot.synthNeedsClear = false;
-        }
+        bankStore.setSlotPatch(slot, patchApi.clone(state.patch));
+        slot.name = cleanName || slot.name || `Patch ${code}`;
+        if (!slot.created) slot.created = now;
+        slot.updated = now;
+        slot.empty = false;
+        slot.synced = sentHw;
+        slot.diskSynced = false;
         markBankModified(true);
       }
 
@@ -1933,33 +1999,24 @@ export function createEditorEngine(driver, hostCtx = null) {
       refreshAllControls();
       renderBankSidebar();
 
-      if (markingEmpty) {
-        setActionStatus(
-          sentHw
-            ? `Cleared ${meta.synthName} slot ${code}`
-            : `Cleared Group slot ${code} (${meta.synthName} slot unchanged)`,
-          'ok'
-        );
-      } else {
-        const displayLabel = cleanName || code;
-        setActionStatus(
-          sentHw
-            ? `Stored "${displayLabel}" to ${meta.synthName} slot ${code}${inGroup ? ' & Group slot' : ''}`
-            : !inGroup
-              ? `Cannot store to ${meta.synthName} slot ${code} while offline (slot is outside active Group)`
-              : shouldWriteHw
-                ? `Saved "${displayLabel}" in Group slot ${code} (offline — ${meta.synthName} slot unchanged)`
-                : `Saved "${displayLabel}" in Group slot ${code} (${meta.synthName} slot unchanged)`,
-          !sentHw && !inGroup ? 'error' : 'ok'
-        );
-      }
+      const displayLabel = cleanName || code;
+      setActionStatus(
+        sentHw
+          ? `Stored "${displayLabel}" to ${meta.synthName} slot ${code}${inGroup ? ' & Group slot' : ''}`
+          : !inGroup
+            ? `Cannot store to ${meta.synthName} slot ${code} while offline (slot is outside active Group)`
+            : shouldWriteHw
+              ? `Saved "${displayLabel}" in Group slot ${code} (offline — ${meta.synthName} slot unchanged)`
+              : `Saved "${displayLabel}" in Group slot ${code} (${meta.synthName} slot unchanged)`,
+        !sentHw && !inGroup ? 'error' : 'ok'
+      );
       return true;
     };
 
     if (shouldWriteHw && state.midiOut) {
       const res = midiApi.storeSlotToHardware(ctx, addr, hwPatch, {
         name: cleanName,
-        isEmpty: markingEmpty,
+        isEmpty: false,
         isScratchStore: true,
         isGroupStore: false,
       });
@@ -1982,13 +2039,13 @@ export function createEditorEngine(driver, hostCtx = null) {
     }
 
     const slot = bankStore.getSlot(state.workingBank, slotKey);
-    if (!slot || (slot.empty && !slot.synthNeedsClear)) return;
+    if (!slot) return;
     if (!ensureMidiOut()) return;
 
     const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
     const hwPatch = patchApi.prepareHardwarePatch
       ? patchApi.prepareHardwarePatch(rawPatch, {
-          isEmpty: Boolean(slot.empty),
+          isEmpty: false,
           name: slot.name || '',
         })
       : rawPatch;
@@ -1996,16 +2053,14 @@ export function createEditorEngine(driver, hostCtx = null) {
     const finalizeSingleStore = (sent) => {
       if (!sent) return;
       slot.synced = true;
-      slot.synthNeedsClear = false;
       storeMod.saveWorkingBank(state.workingBank);
       renderBankSidebar();
-      const label = slot.empty ? 'empty patch' : `"${slot.name || slotMeta.code}"`;
-      setActionStatus(`Stored ${label} to ${meta.synthName} slot ${slotMeta.code}`, 'ok');
+      setActionStatus(`Stored "${slot.name || slotMeta.code}" to ${meta.synthName} slot ${slotMeta.code}`, 'ok');
     };
 
     const res = midiApi.storeSlotToHardware(ctx, slotMeta.addr, hwPatch, {
       name: slot.name || '',
-      isEmpty: Boolean(slot.empty),
+      isEmpty: false,
       isScratchStore: false,
       isGroupStore: false,
     });
@@ -2028,17 +2083,16 @@ export function createEditorEngine(driver, hostCtx = null) {
         const slot = bankStore.getSlot(bank, key);
         const sm = addressing.getSlotMeta(bank, key);
         const fallbackPatchName = bankStore.getSlotPatch(slot)?.name || '';
+        const nameText = slot.name || fallbackPatchName || `Patch ${sm.code}`;
         return {
           key,
           numText: sm.numText,
           code: sm.code,
           slot,
-          empty: Boolean(slot.empty),
+          disposable: isDisposablePatchName(nameText),
           synced: Boolean(slot.synced),
           diskSynced: Boolean(slot.diskSynced),
-          nameText: slot.empty
-            ? '— empty —'
-            : slot.name || fallbackPatchName || `Patch ${sm.code}`,
+          nameText,
         };
       }),
     getActiveSlotKey: () =>
@@ -2057,34 +2111,22 @@ export function createEditorEngine(driver, hostCtx = null) {
       const slot = bankStore.getSlot(state.workingBank, slotKey);
       const sm = addressing.getSlotMeta(state.workingBank, slotKey);
       const now = new Date().toISOString();
-      const markingEmpty = Boolean(patchApi.isEmptyName?.(trimmed));
-      if (markingEmpty) {
-        const blank = bankStore.makeBlankSlot(slotKey);
-        blank.synthNeedsClear = true;
-        bankStore.setSlot(state.workingBank, slotKey, blank);
-      } else {
-        if (trimmed === slot.name && !slot.empty) return;
-        slot.name = trimmed;
-        patchApi.setName(bankStore.getSlotPatch(slot), trimmed);
-        if (trimmed) {
-          if (!slot.created || slot.empty) slot.created = now;
-          slot.empty = false;
-        }
-        slot.updated = now;
-        if (patchApi.hasHardwareName !== false) slot.synced = false;
-        slot.diskSynced = false;
-        slot.synthNeedsClear = false;
-      }
+      const nextName = trimmed || '/silent';
+      if (nextName === slot.name) return;
+      slot.name = nextName;
+      patchApi.setName(bankStore.getSlotPatch(slot), nextName);
+      if (!slot.created) slot.created = now;
+      slot.empty = false;
+      slot.updated = now;
+      if (patchApi.hasHardwareName !== false) slot.synced = false;
+      slot.diskSynced = false;
       markBankModified(true);
 
       const activeKey = addressing.isWritableOrigin(state.origin)
         ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
         : null;
       if (activeKey === slotKey) {
-        const updatedSlot = bankStore.getSlot(state.workingBank, slotKey);
-        const isNowEmpty = Boolean(updatedSlot.empty);
-        const nextName = isNowEmpty ? '' : trimmed;
-        state.origin = addressing.addressToOrigin(sm.addr, nextName, { isEmpty: isNowEmpty });
+        state.origin = addressing.addressToOrigin(sm.addr, nextName, { isEmpty: false });
         if (!state.scratchDirty) {
           patchApi.setName(state.patch, nextName);
           patchApi.setName(state.cleanPatch, nextName);
@@ -2096,15 +2138,26 @@ export function createEditorEngine(driver, hostCtx = null) {
     onSwapSlots: swapGroupSlots,
     confirmClearSlot,
     onClearSlot: (slotKey, entry) => {
-      const blank = bankStore.makeBlankSlot(slotKey);
-      blank.synthNeedsClear = true;
-      bankStore.setSlot(state.workingBank, slotKey, blank);
+      const silentSlot = makeSilentSlot(slotKey);
+      bankStore.setSlot(state.workingBank, slotKey, silentSlot);
       markBankModified(true);
-      renderBankSidebar();
-      const clearHint = meta.clearSlotHint || `clear on ${meta.synthName}`;
-      setActionStatus(
-        `Cleared Group slot ${entry.code} (click red synth dot or Store → Synth to ${clearHint})`
-      );
+      const activeKey = addressing.isWritableOrigin(state.origin)
+        ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
+        : null;
+      if (activeKey === slotKey) {
+        const sm = addressing.getSlotMeta(state.workingBank, slotKey);
+        const rawPatch = patchApi.clone(bankStore.getSlotPatch(silentSlot));
+        const origin = addressing.addressToOrigin(sm.addr, silentSlot.name, { isEmpty: false });
+        loadIntoScratch(rawPatch, origin, {
+          sendToSynth: false,
+          statusMsg: `Cleared Group slot ${entry.code} to ${silentSlot.name} (${meta.synthName} slot unchanged until Store)`,
+        });
+      } else {
+        renderBankSidebar();
+        setActionStatus(
+          `Cleared Group slot ${entry.code} to ${silentSlot.name} (${meta.synthName} slot unchanged until Store)`
+        );
+      }
     },
     onFilenameInput: (nextVal) => {
       state.workingBank.name = nextVal;
@@ -2149,15 +2202,12 @@ export function createEditorEngine(driver, hostCtx = null) {
     const rangeInfo = addressing.getRangeInfo(targetBankRef);
     const sameRange = !supportsRanges || destGroupId === state.workingBank.groupId;
     const keys = bankStore.getSlotKeys(targetBankRef);
-    const includeEmpty = Boolean(midiApi.groupStoreIncludeEmpty);
 
     const targetKeys = [];
     for (const key of keys) {
       const slot = bankStore.getSlot(state.workingBank, key);
       if (!slot) continue;
-      if (includeEmpty && !onlyUnsynced) {
-        targetKeys.push(key);
-      } else if ((!slot.empty && (!onlyUnsynced || !sameRange || !slot.synced)) || (slot.empty && slot.synthNeedsClear)) {
+      if (!onlyUnsynced || !sameRange || !slot.synced) {
         targetKeys.push(key);
       }
     }
@@ -2193,14 +2243,14 @@ export function createEditorEngine(driver, hostCtx = null) {
         const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
         const hwPatch = patchApi.prepareHardwarePatch
           ? patchApi.prepareHardwarePatch(rawPatch, {
-              isEmpty: Boolean(slot.empty),
+              isEmpty: false,
               name: slot.name || '',
             })
           : rawPatch;
 
         const ok = await midiApi.storeSlotToHardware(ctx, sm.addr, hwPatch, {
           name: slot.name || '',
-          isEmpty: Boolean(slot.empty),
+          isEmpty: false,
           isScratchStore: false,
           isGroupStore: true,
         });
@@ -2208,7 +2258,6 @@ export function createEditorEngine(driver, hostCtx = null) {
         blinkMidiLed('out');
         if (sameRange) {
           slot.synced = true;
-          slot.synthNeedsClear = false;
           renderBankSidebar();
         }
         if (delayMs > 0) await sleep(delayMs);
@@ -2324,10 +2373,10 @@ export function createEditorEngine(driver, hostCtx = null) {
           const prevSlot = bankStore.getSlot(state.workingBank, key);
           const extracted = midiApi.extractFetchedSlot(decoded, sm.addr, prevSlot);
           if (extracted.empty) {
-            const blank = bankStore.makeBlankSlot(key);
-            blank.synced = true;
-            blank.diskSynced = false;
-            bankStore.setSlot(state.workingBank, key, blank);
+            const silentSlot = makeSilentSlot(key);
+            silentSlot.synced = true;
+            silentSlot.diskSynced = false;
+            bankStore.setSlot(state.workingBank, key, silentSlot);
             emptyCount++;
           } else {
             const slot = bankStore.getSlot(state.workingBank, key);
@@ -2336,12 +2385,11 @@ export function createEditorEngine(driver, hostCtx = null) {
             patchApi.setName(nextPatch, finalName);
             bankStore.setSlotPatch(slot, nextPatch);
             slot.name = finalName;
-            if (!slot.created || slot.empty) slot.created = now;
+            if (!slot.created) slot.created = now;
             slot.updated = now;
             slot.empty = false;
             slot.synced = true;
             slot.diskSynced = false;
-            slot.synthNeedsClear = false;
             fetched++;
           }
           renderBankSidebar();
@@ -2356,7 +2404,10 @@ export function createEditorEngine(driver, hostCtx = null) {
           ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
           : null;
         const firstPopulatedKey =
-          keys.find((k) => !bankStore.getSlot(state.workingBank, k)?.empty) ?? null;
+          keys.find((k) => {
+            const s = bankStore.getSlot(state.workingBank, k);
+            return s && !isDisposablePatchName(s.name || bankStore.getSlotPatch(s)?.name);
+          }) ?? null;
         const reloadKey =
           activeKey !== null && !bankStore.getSlot(state.workingBank, activeKey)?.empty
             ? activeKey
@@ -2430,10 +2481,13 @@ export function createEditorEngine(driver, hostCtx = null) {
     storeMod.saveRememberedFileHandle(fileHandle);
 
     const keys = bankStore.getSlotKeys(bank);
-    const firstPopulated = keys.find((k) => !bankStore.getSlot(bank, k)?.empty);
+    const firstPopulated = keys.find((k) => {
+      const s = bankStore.getSlot(bank, k);
+      return s && !isDisposablePatchName(s.name || bankStore.getSlotPatch(s)?.name);
+    });
     selectGroupSlot(firstPopulated !== undefined ? firstPopulated : keys[0], {
       skipConfirm: true,
-      sendToSynth: false,
+      sendToSynth: true,
     });
   }
 
@@ -2463,6 +2517,8 @@ export function createEditorEngine(driver, hostCtx = null) {
     loadRememberedFileHandle: storeMod.loadRememberedFileHandle,
     guardUnsavedChanges,
     guardUnsavedGroup,
+    confirmRevertFile,
+    isScratchDirty: () => state.scratchDirty,
     beforeSave,
     onAfterSave: ({ fileName }) => {
       if (fileName) state.workingBank.name = fileName;
@@ -2473,7 +2529,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       storeMod.saveWorkingBank(state.workingBank);
       renderBankSidebar();
     },
-    onBankLoaded: (bank, { isSyx, fileName, handle }) => {
+    onBankLoaded: (bank, { isSyx, fileName, handle, isRevert = false }) => {
       if (!isSyx && fileName) bank.name = fileName;
       if (handle) state.lastDirHandle = handle;
       for (const key of bankStore.getSlotKeys(bank)) {
@@ -2482,15 +2538,32 @@ export function createEditorEngine(driver, hostCtx = null) {
       }
       loadBankIntoWorkspace(bank, handle, handle ? fileName : '');
       setActionStatus(
-        isSyx
-          ? `Loaded ${storeMod.countPopulatedSlots(bank)} patches from ${fileName} (synth unchanged)`
-          : `Opened group "${bank.name}" from ${fileName} (synth unchanged)`,
+        isRevert
+          ? `Reverted group to "${fileName}" (synth slots unchanged)`
+          : isSyx
+            ? `Loaded ${storeMod.countPopulatedSlots(bank)} patches from ${fileName} (synth slots unchanged)`
+            : `Opened group "${bank.name}" from ${fileName} (synth slots unchanged)`,
         'ok'
       );
     },
     isActive,
     setActionStatus,
   });
+
+  let auditionNoteTimer = null;
+  let auditionActiveBtn = null;
+
+  function stopBrowserAudition() {
+    if (auditionNoteTimer) {
+      clearTimeout(auditionNoteTimer);
+      auditionNoteTimer = null;
+    }
+    if (auditionActiveBtn) {
+      auditionActiveBtn.classList.remove('active');
+      auditionActiveBtn = null;
+    }
+    kbdController.noteOffC4();
+  }
 
   const archiveBrowser = createArchiveBrowser({
     elements: el,
@@ -2504,11 +2577,12 @@ export function createEditorEngine(driver, hostCtx = null) {
         const slot = bankStore.getSlot(bank, key);
         const sm = addressing.getSlotMeta(bank, key);
         const fallbackName = bankStore.getSlotPatch(slot)?.name || '';
+        const nameText = slot.name || fallbackName || `Slot ${sm.code}`;
         return {
           key,
           numText: sm.archiveNumText ?? sm.numText ?? String(idx + 1).padStart(2, '0'),
-          nameText: slot.empty ? '— empty —' : slot.name || fallbackName || `Slot ${sm.code}`,
-          empty: Boolean(slot.empty),
+          nameText,
+          disposable: isDisposablePatchName(nameText),
           slot,
         };
       }),
@@ -2525,7 +2599,11 @@ export function createEditorEngine(driver, hostCtx = null) {
       return sm.code;
     },
     supportsFileSystemAccess: storeMod.supportsFileSystemAccess,
-    pickOpenBankFile: storeMod.pickOpenBankFile,
+    pickOpenBankFile: async () => {
+      const res = await storeMod.pickOpenBankFile(state.activeFileHandle || state.lastDirHandle || null);
+      if (res?.handle) state.lastDirHandle = res.handle;
+      return res;
+    },
     serializeBankJson: storeMod.serializeBankJson,
     parseBankJson: storeMod.parseBankJson,
     decodeMultiSysEx: storeMod.decodeMultiSysEx,
@@ -2539,13 +2617,25 @@ export function createEditorEngine(driver, hostCtx = null) {
       loadBankIntoWorkspace(cloned, null, '');
       setActionStatus(`Loaded group "${name}" into workspace`, 'ok');
     },
-    onAuditionSlot: ({ numText, slot }) => {
+    onAuditionStart: ({ numText, slot }, btnEl) => {
+      stopBrowserAudition();
       if (!ensureMidiOut()) return;
       const p = bankStore.getSlotPatch(slot);
       const label = `${slot.name || p.name || numText} (Audition)`;
-      sendScratchLive(p, { label, quiet: false, isAudition: true });
+      const ok = sendScratchLive(p, { label, quiet: false, isAudition: true });
+      if (ok === false) return;
       setActionStatus(`Auditioning "${slot.name || numText}" on ${meta.synthName}`, 'ok');
+      if (btnEl) {
+        auditionActiveBtn = btnEl;
+        btnEl.classList.add('active');
+      }
+      const settleMs = midiApi.auditionNoteDelayMs ?? 85;
+      auditionNoteTimer = setTimeout(() => {
+        auditionNoteTimer = null;
+        kbdController.noteOnC4(auditionActiveBtn || undefined);
+      }, settleMs);
     },
+    onAuditionStop: stopBrowserAudition,
     onPullSlot: ({ key: srcKey, numText, slot }, destVal) => {
       const keys = bankStore.getSlotKeys(state.workingBank);
       const destKey = keys.includes(Number(destVal)) ? Number(destVal) : keys[0];
@@ -2563,14 +2653,16 @@ export function createEditorEngine(driver, hostCtx = null) {
       target.empty = false;
       target.synced = false;
       target.diskSynced = false;
-      target.synthNeedsClear = false;
       markBankModified(true);
       renderBankSidebar();
       setActionStatus(`Pulled "${label}" into Group slot ${sm.code}`, 'ok');
 
       const curPos = keys.indexOf(destKey);
       for (let i = curPos + 1; i < keys.length; i++) {
-        if (bankStore.getSlot(state.workingBank, keys[i])?.empty) return String(keys[i]);
+        const cand = bankStore.getSlot(state.workingBank, keys[i]);
+        if (cand && isDisposablePatchName(cand.name || bankStore.getSlotPatch(cand)?.name)) {
+          return String(keys[i]);
+        }
       }
       return curPos + 1 < keys.length ? String(keys[curPos + 1]) : null;
     },
@@ -2846,6 +2938,17 @@ export function createEditorEngine(driver, hostCtx = null) {
       }
     });
 
+    el.btnResendParams?.addEventListener('click', () => {
+      if (state.paramPushActive) {
+        cancelParamPush();
+        return;
+      }
+      if (!ensureMidiOut()) return;
+      if (supportsParamResend) {
+        sendPatchAsParams(state.patch, { label: state.origin.label });
+      }
+    });
+
     if (supportsParamResend && el.btnResend) {
       const setAlt = (down) => {
         resendAltHeld = down;
@@ -3019,30 +3122,97 @@ export function createEditorEngine(driver, hostCtx = null) {
       });
     }
 
-    // Init templates
+    // Init templates (unified Init ▾ dropdown) & Randomize
+    const applyStarterPatch = async (nextPatch, slashName, statusMsg, { force = false, kind = 'init' } = {}) => {
+      const slotKey = addressing.isWritableOrigin(state.origin)
+        ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
+        : null;
+      const groupSlot = slotKey !== null ? bankStore.getSlot(state.workingBank, slotKey) : null;
+      const slotMeta = slotKey !== null ? addressing.getSlotMeta(state.workingBank, slotKey) : null;
+      const curName = currentPatchName();
+      const slotName = groupSlot ? groupSlot.name || bankStore.getSlotPatch(groupSlot)?.name || '' : curName;
+      const protectedPatch =
+        !isDisposablePatchName(curName) || (groupSlot && !isDisposablePatchName(slotName));
+
+      if (!force && protectedPatch) {
+        if (state.scratchDirty) {
+          if (!(await guardUnsavedChanges(`load ${slashName}`))) return;
+        } else {
+          if (
+            !(await confirmReplaceScratch(
+              curName || slotName || state.origin?.label || 'current patch',
+              slashName,
+              slotMeta?.code || null
+            ))
+          ) {
+            return;
+          }
+        }
+      }
+      patchApi.setName(nextPatch, slashName);
+
+      if (groupSlot && slotMeta) {
+        const now = new Date().toISOString();
+        bankStore.setSlotPatch(groupSlot, patchApi.clone(nextPatch));
+        groupSlot.name = slashName;
+        if (!groupSlot.created) groupSlot.created = now;
+        groupSlot.updated = now;
+        groupSlot.empty = false;
+        groupSlot.synced = false;
+        groupSlot.diskSynced = false;
+        markBankModified(true);
+
+        const origin = addressing.addressToOrigin(slotMeta.addr, slashName, { isEmpty: false });
+        loadIntoScratch(nextPatch, origin, {
+          sendToSynth: true,
+          statusMsg,
+        });
+      } else {
+        loadIntoScratch(nextPatch, addressing.makeNonRamOrigin(kind, slashName), {
+          sendToSynth: true,
+          statusMsg,
+        });
+      }
+    };
+
     for (const tmpl of initTemplates) {
       const btn = document.getElementById(tmpl.buttonId);
-      btn?.addEventListener('click', async () => {
-        if (!(await guardUnsavedChanges(`load ${tmpl.label}`))) return;
+      btn?.addEventListener('click', async (e) => {
+        const slashName = formatInitSlashName(tmpl);
         const p = tmpl.create();
-        loadIntoScratch(p, addressing.makeNonRamOrigin('init', tmpl.label), {
-          sendToSynth: true,
-          statusMsg: tmpl.statusMsg || `Loaded ${tmpl.label} into Scratch`,
-        });
+        await applyStarterPatch(
+          p,
+          slashName,
+          tmpl.statusMsg || `Loaded ${slashName} into Scratch`,
+          { force: Boolean(e?.altKey), kind: 'init' }
+        );
       });
     }
 
-    // Randomize
     if (randomize) {
-      el.btnRandomize.addEventListener('click', async () => {
-        if (!(await guardUnsavedChanges('load a random patch'))) return;
+      el.btnRandomize.addEventListener('click', async (e) => {
         const res = randomize(ctx);
-        loadIntoScratch(res.patch, addressing.makeNonRamOrigin('random', res.originLabel), {
-          sendToSynth: true,
-          statusMsg: res.statusMsg || `Generated random patch`,
-        });
+        await applyStarterPatch(
+          res.patch,
+          '/random',
+          res.statusMsg || 'Generated /random patch into Scratch',
+          { force: Boolean(e?.altKey), kind: 'random' }
+        );
       });
     }
+
+    const setReplaceAlt = (down) => {
+      if (replaceAltHeld === down) return;
+      replaceAltHeld = down;
+      refreshInitPrompts();
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Alt') setReplaceAlt(true);
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt') setReplaceAlt(false);
+    });
+    window.addEventListener('blur', () => setReplaceAlt(false));
 
     // Single .syx Import/Export
     el.btnExportSyx.addEventListener('click', exportSingleSyx);
@@ -3077,7 +3247,7 @@ export function createEditorEngine(driver, hostCtx = null) {
 
         const fresh = storeMod.createEmptyBank('', nextGroup.id);
         for (const key of bankStore.getSlotKeys(fresh)) {
-          bankStore.setSlot(fresh, key, bankStore.makeBlankSlot(key));
+          bankStore.setSlot(fresh, key, makeSilentSlot(key));
         }
         state.workingBank = fresh;
         storeMod.saveWorkingBank(state.workingBank);
@@ -3092,29 +3262,101 @@ export function createEditorEngine(driver, hostCtx = null) {
       });
     }
 
-    el.btnSendBank.addEventListener('click', (e) => {
-      if (supportsStoreToRange && e.altKey && !state.bankTransferActive && el.storeGroupDialog) {
+    const updateStoreGroupSummary = () => {
+      if (!el.storeGroupSummary) return;
+      const destGroupId =
+        supportsStoreToRange && el.storeGroupRangeSelect
+          ? Number(el.storeGroupRangeSelect.value)
+          : state.workingBank?.groupId;
+      const targetBankRef =
+        supportsRanges && destGroupId !== undefined
+          ? { ...state.workingBank, groupId: destGroupId }
+          : state.workingBank;
+      const rangeInfo = addressing.getRangeInfo(targetBankRef);
+      const keys = bankStore.getSlotKeys(targetBankRef);
+      let realCount = 0;
+      let disposableCount = 0;
+      const disposableNames = new Set();
+      for (const key of keys) {
+        const slot = bankStore.getSlot(state.workingBank, key);
+        if (!slot) continue;
+        const nm = slot.name || bankStore.getSlotPatch(slot)?.name || '';
+        if (isDisposablePatchName(nm)) {
+          disposableCount++;
+          disposableNames.add(nm.trim().toLowerCase());
+        } else {
+          realCount++;
+        }
+      }
+      const total = realCount + disposableCount;
+      const patchWord = realCount === 1 ? 'patch' : 'patches';
+      const dispLabel = disposableNames.size === 1 ? Array.from(disposableNames)[0] : '/init';
+      if (total === 0) {
+        el.storeGroupSummary.textContent = 'No slots in this group to store.';
+      } else if (disposableCount === 0) {
+        el.storeGroupSummary.textContent = `Will store all ${total} patches from this group to ${meta.synthName} ${rangeInfo.label}, overwriting that slot range on the synth.`;
+      } else if (realCount === 0) {
+        el.storeGroupSummary.textContent = `Will store all ${total} slots (${total} ${dispLabel}) from this group to ${meta.synthName} ${rangeInfo.label}, overwriting that slot range on the synth.`;
+      } else {
+        el.storeGroupSummary.textContent = `Will store all ${total} slots from this group (${realCount} ${patchWord}, ${disposableCount} ${dispLabel}) to ${meta.synthName} ${rangeInfo.label}, overwriting that slot range on the synth.`;
+      }
+      if (el.btnStoreGroupSubmit) el.btnStoreGroupSubmit.disabled = total === 0;
+      if (el.storeGroupScratchNote) {
+        const originLbl = state.origin?.label;
+        el.storeGroupScratchNote.textContent = originLbl
+          ? `Note: unsaved Scratch edits (${originLbl}) are not included until saved to a Group slot.`
+          : 'Note: unsaved Scratch edits are not included until saved to a Group slot.';
+        el.storeGroupScratchNote.classList.toggle('hidden', !state.scratchDirty);
+      }
+    };
+
+    const openStoreGroupDialog = ({ focusTarget = 'submit' } = {}) => {
+      if (state.bankTransferActive || !el.storeGroupDialog) return;
+      if (!ensureMidiOut()) return;
+      if (supportsStoreToRange && el.storeGroupRangeSelect) {
         el.storeGroupRangeSelect.value = String(state.workingBank.groupId);
-        el.storeGroupDialog.showModal();
+      }
+      updateStoreGroupSummary();
+      el.storeGroupDialog.showModal();
+      if (focusTarget === 'range' && supportsStoreToRange && el.storeGroupRangeSelect) {
         el.storeGroupRangeSelect.focus();
+      } else {
+        (el.btnStoreGroupSubmit && !el.btnStoreGroupSubmit.disabled
+          ? el.btnStoreGroupSubmit
+          : el.btnStoreGroupCancel
+        )?.focus();
+      }
+    };
+
+    el.btnSendBank.addEventListener('click', (e) => {
+      if (state.bankTransferActive || e.altKey) {
+        storeWholeGroupToHardware();
         return;
       }
-      storeWholeGroupToHardware();
+      openStoreGroupDialog({ focusTarget: 'submit' });
     });
+    el.btnStoreGroupTo?.addEventListener('click', () =>
+      openStoreGroupDialog({ focusTarget: 'range' })
+    );
     el.btnFetchBank.addEventListener('click', () => fetchWholeGroupFromHardware());
 
-    if (supportsStoreToRange && el.storeGroupDialog) {
+    if (el.storeGroupDialog) {
+      el.storeGroupRangeSelect?.addEventListener('change', updateStoreGroupSummary);
       el.btnStoreGroupCancel.addEventListener('click', () => el.storeGroupDialog.close());
       el.storeGroupForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const targetGroup = addressing.getRangeInfo({
-          groupId: Number(el.storeGroupRangeSelect.value),
-        });
         el.storeGroupDialog.close();
-        state.workingBank.groupId = targetGroup.id;
-        storeMod.saveWorkingBank(state.workingBank);
-        renderBankSidebar();
-        storeWholeGroupToHardware(targetGroup.id);
+        if (supportsStoreToRange && el.storeGroupRangeSelect) {
+          const targetGroup = addressing.getRangeInfo({
+            groupId: Number(el.storeGroupRangeSelect.value),
+          });
+          state.workingBank.groupId = targetGroup.id;
+          storeMod.saveWorkingBank(state.workingBank);
+          renderBankSidebar();
+          storeWholeGroupToHardware(targetGroup.id);
+        } else {
+          storeWholeGroupToHardware();
+        }
       });
     }
 
@@ -3125,10 +3367,10 @@ export function createEditorEngine(driver, hostCtx = null) {
         ? storeMod.createEmptyBank('', state.workingBank.groupId)
         : storeMod.createEmptyBank('');
       for (const key of bankStore.getSlotKeys(fresh)) {
-        bankStore.setSlot(fresh, key, bankStore.makeBlankSlot(key));
+        bankStore.setSlot(fresh, key, makeSilentSlot(key));
       }
       loadBankIntoWorkspace(fresh, null, '');
-      setActionStatus('Started fresh empty patch group', 'ok');
+      setActionStatus('Started fresh patch group (/silent)', 'ok');
     });
 
     groupFileIO.bind();

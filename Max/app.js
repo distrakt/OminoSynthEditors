@@ -23,6 +23,16 @@ const {
   sanitizeFilename,
 } = bankStoreMod;
 
+const SILENT_MAX_BYTES = createInitPatch('silent').bytes;
+
+function isMaxSilentBytes(bytes) {
+  if (!bytes || bytes.length !== SILENT_MAX_BYTES.length) return false;
+  for (let i = 0; i < SILENT_MAX_BYTES.length; i++) {
+    if (bytes[i] !== SILENT_MAX_BYTES[i]) return false;
+  }
+  return true;
+}
+
 const memory = createMemoryMap({
   totalSlots: 100,
   slotKind: ({ id }) => (id < RAM_SLOT_MIN ? 'rom' : id === SCRATCH_RAM_SLOT ? 'scratch' : 'user'),
@@ -75,8 +85,6 @@ const engine = createEditorEngine({
     brandPrefix: 'SEQUENTIAL CIRCUITS',
     brandAccent: 'MAX',
     subtitle: '6-Voice Analog Synthesizer · MIDI SysEx & CC Editor',
-    midiInTitle: 'Connect to MAX MIDI OUT (for Fetch / Dump Receive)',
-    midiOutTitle: 'Connect to MAX MIDI IN',
     midiChannelTitle: 'MIDI Basic Channel (MAX defaults to Channel 3 on power-up)',
     initialLedDigits: '80',
     originTitle: 'Where the current scratch patch was loaded from (uses synth slot #99 for live editing; user slots only change when you Store)',
@@ -87,13 +95,6 @@ const engine = createEditorEngine({
     extraUtilityButtons: [
       { id: 'btn-enable-midi', label: 'Enable MIDI (7E)', title: 'Tell MAX to enable live MIDI send/receive' },
     ],
-    importSyxTitle: 'Import a single or multi-patch MAX .syx file into the scratch patch',
-    sidebarAriaLabel: 'Patch Group Manager (Slots 80–98)',
-    eyebrow: 'PATCH GROUP (80–98)',
-    filenamePlaceholder: 'max-80-98.json',
-    storeBankTitle: 'Store populated user slots (80–98) to MAX',
-    fetchBankTitle: 'Fetch user slots 80–98 from MAX',
-    exportBankSyxTitle: 'Export all 19 slots (80–98) as a .syx file',
     reservedNote: {
       text: 'Slot #99 used for scratch patch · MAX RAM clears on power-off — Save your group to disk.',
       title: 'Slot #99 is used for the scratch patch. MAX RAM (80–99) clears on power-off.',
@@ -117,7 +118,6 @@ const engine = createEditorEngine({
       selectOnlyLabel: 'Select on MAX',
       selectOnlyTitle: 'Send MIDI Program Change to audition this preset on MAX without changing Scratch',
     },
-    archiveBrowserSubtitle: 'Audition old patches in MAX scratch slot (#99) or pull favorites into your active patch group.',
     setupGuide: {
       title: 'Sequential Circuits MAX — MIDI Setup',
       intro: 'Quick checks for editing and storing patches on your MAX (or Six-Trak):',
@@ -278,17 +278,25 @@ const engine = createEditorEngine({
   initTemplates: [
     {
       buttonId: 'btn-init-saw',
-      label: 'Init Saw',
-      title: 'Load Basic Sound #1 (Unfiltered Sawtooth) into the scratch patch',
+      label: 'Saw',
+      title: 'Load Basic Sound #1 (Unfiltered Sawtooth) (/saw)',
       create: () => createInitPatch('saw'),
-      statusMsg: 'Loaded Basic Sound #1 (Sawtooth) into Scratch',
+      statusMsg: 'Loaded /saw (Basic Sound #1) into Scratch',
     },
     {
       buttonId: 'btn-init-pulse',
-      label: 'Init Pulse',
-      title: 'Load Basic Sound #2 (50% Pulse / Square) into the scratch patch',
+      label: 'Pulse',
+      title: 'Load Basic Sound #2 (50% Pulse / Square) (/pulse)',
       create: () => createInitPatch('pulse'),
-      statusMsg: 'Loaded Basic Sound #2 (50% Pulse) into Scratch',
+      statusMsg: 'Loaded /pulse (Basic Sound #2) into Scratch',
+    },
+    {
+      id: 'silent',
+      buttonId: 'btn-init-silent',
+      label: 'Silent',
+      title: 'Muted placeholder patch (/silent)',
+      create: () => createInitPatch('silent'),
+      statusMsg: 'Loaded /silent into Scratch',
     },
   ],
 
@@ -406,7 +414,7 @@ const engine = createEditorEngine({
     extractFetchedSlot: (decoded, addr) => ({
       empty: false,
       patch: decoded.patch,
-      name: `MAX #${addr.id}`,
+      name: isMaxSilentBytes(decoded.patch?.bytes) ? '/silent' : `_${addr.id}`,
     }),
 
     onMidiMessage: (ctx, event) => {
@@ -422,7 +430,7 @@ const engine = createEditorEngine({
 
           if (ctx.resolveGroupFetch(decoded)) return true;
 
-          const fallbackName = `${srcLabel} #${pStr}`;
+          const fallbackName = isMaxSilentBytes(decoded.patch?.bytes) ? '/silent' : `${srcLabel} #${pStr}`;
           const origin =
             decoded.preset === SCRATCH_RAM_SLOT
               ? memory.makeNonSlotOrigin('scratch', `${srcLabel} Scratch #99`)

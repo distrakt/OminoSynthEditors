@@ -3,7 +3,7 @@
  *
  * Renders the Option C two-column dot matrix (Group/Disk vs. Synth slot),
  * in-place fixed-height Synth sync & transfer progress strip, drag-to-swap,
- * inline slot renaming, unified filename bar wiring, and Alt-key Store Group To… preview.
+ * inline slot renaming, unified filename bar wiring, and Option/Alt-key force Store preview.
  */
 
 export function suggestGroupFilename(prefix, bank, rangeInfo, sanitizeFilename) {
@@ -86,13 +86,8 @@ export function createGroupSidebar(config) {
     let populated = 0;
     let unsynced = 0;
     for (const e of entries) {
-      const needsClear = Boolean(e.empty && (e.synthNeedsClear ?? e.slot?.synthNeedsClear));
-      if (!e.empty) {
-        populated++;
-        if (!e.synced) unsynced++;
-      } else if (needsClear) {
-        unsynced++;
-      }
+      if (!e.disposable) populated++;
+      if (!e.synced) unsynced++;
     }
 
     if (elements.ramGroupSelect && bank.groupId !== undefined) {
@@ -105,6 +100,9 @@ export function createGroupSidebar(config) {
     if (elements.btnPasteSlot) {
       elements.btnPasteSlot.disabled = !state.copiedSlot;
     }
+    if (elements.btnSendBank) {
+      elements.btnSendBank.classList.toggle('needs-sync', unsynced > 0);
+    }
 
     // Permanent 1-line Synth sync status strip (zero layout jump)
     if (elements.bankSynthStrip && elements.bankSynthStripText) {
@@ -112,22 +110,22 @@ export function createGroupSidebar(config) {
       const baseClass =
         unsynced > 0
           ? 'bank-synth-strip differs'
-          : populated > 0
+          : entries.length > 0
             ? 'bank-synth-strip synced'
             : 'bank-synth-strip';
       elements.bankSynthStrip.className = state.bankTransferActive ? `${baseClass} transferring` : baseClass;
       if (unsynced > 0) {
         elements.bankSynthStripText.textContent =
-          populated > 0 && unsynced < populated
-            ? `${unsynced} of ${populated} not in synth`
+          unsynced < entries.length
+            ? `${unsynced} of ${entries.length} not in synth`
             : `${unsynced} not in synth`;
         elements.bankSynthStrip.title = `${unsynced} Group slot(s) out of sync with ${synthName} slots ${shortLbl}`.trim();
-      } else if (populated > 0) {
+      } else if (entries.length > 0) {
         elements.bankSynthStripText.textContent = shortLbl ? `✓ Synth ${shortLbl} synced` : '✓ Synth synced';
-        elements.bankSynthStrip.title = `All ${populated} populated slots match ${synthName} slots ${shortLbl}`.trim();
+        elements.bankSynthStrip.title = `All ${entries.length} slots match ${synthName} slots ${shortLbl}`.trim();
       } else {
         elements.bankSynthStripText.textContent = shortLbl ? `Empty group (${shortLbl})` : 'Empty group';
-        elements.bankSynthStrip.title = 'No populated patches in this group';
+        elements.bankSynthStrip.title = 'No slots in this group';
       }
     }
 
@@ -135,8 +133,9 @@ export function createGroupSidebar(config) {
 
     const activeKey = getActiveSlotKey(bank);
     const activeEntry = activeKey !== null ? entries.find((e) => e.key === activeKey) || null : null;
+    const activeIsSilent = Boolean(activeEntry && activeEntry.nameText.trim().toLowerCase() === '/silent');
     if (elements.btnClearSlot) {
-      elements.btnClearSlot.disabled = Boolean(state.bankTransferActive) || !activeEntry || activeEntry.empty;
+      elements.btnClearSlot.disabled = Boolean(state.bankTransferActive) || !activeEntry || activeIsSilent;
     }
     let dragSourceKey = null;
     const prevScrollTop = elements.bankSlotList.scrollTop || 0;
@@ -147,17 +146,15 @@ export function createGroupSidebar(config) {
       const isActiveDirty = isActive && Boolean(state.scratchDirty);
       const isTransferringRow =
         Boolean(state.bankTransferActive) && transferSlotKey !== null && entry.key === transferSlotKey;
-      const needsClear = Boolean(entry.empty && (entry.synthNeedsClear ?? entry.slot?.synthNeedsClear));
       const code = entry.code;
 
       const rowNotes = [];
       if (isActiveDirty) rowNotes.push('Unsaved Scratch edits');
-      else if (!entry.empty && !entry.diskSynced) rowNotes.push('Not saved to disk file');
-      if (!entry.empty && !entry.synced) rowNotes.push(`Not stored in ${synthName} slot`);
-      else if (needsClear) rowNotes.push(`Cleared — not yet stored to ${synthName} slot`);
+      else if (!entry.diskSynced) rowNotes.push('Not saved to disk file');
+      if (!entry.synced) rowNotes.push(`Not stored in ${synthName} slot`);
 
       const row = document.createElement('div');
-      row.className = `bank-slot-row${isActive ? ' active' : ''}${entry.empty ? ' empty' : ''}${isTransferringRow ? ' transfer-active' : ''}`;
+      row.className = `bank-slot-row${isActive ? ' active' : ''}${entry.disposable ? ' disposable' : ''}${isTransferringRow ? ' transfer-active' : ''}`;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', isActive ? 'true' : 'false');
       row.draggable = !state.bankTransferActive;
@@ -203,18 +200,15 @@ export function createGroupSidebar(config) {
           e.stopPropagation();
           onSaveScratchToSlot(entry.key);
         });
-      } else if (!entry.empty && entry.diskSynced && state.activeFileName) {
+      } else if (entry.diskSynced && state.activeFileName) {
         compDot.classList.add('synced');
         compBtn.title = `Saved in group file (${state.activeFileName})`;
         compBtn.addEventListener('click', (e) => e.stopPropagation());
-      } else if (!entry.empty) {
+      } else {
         compDot.classList.add('disk-unsaved');
         compBtn.title = state.activeFileName
-          ? `In Group slot ${code}, not yet saved to ${state.activeFileName} — press Save (Cmd/Ctrl+S)`
-          : `In Group slot ${code}, not yet saved to disk — press Save (Cmd/Ctrl+S)`;
-        compBtn.addEventListener('click', (e) => e.stopPropagation());
-      } else {
-        compBtn.title = 'Empty slot';
+          ? `In Group slot ${code}, not yet saved to ${state.activeFileName} — click red dot or use file menu to Save`
+          : `In Group slot ${code}, not yet saved to disk — click red dot or use file menu to Save`;
         compBtn.addEventListener('click', (e) => e.stopPropagation());
       }
       compBtn.appendChild(compDot);
@@ -233,11 +227,11 @@ export function createGroupSidebar(config) {
           e.stopPropagation();
           onStoreSlotToSynth(entry.key);
         });
-      } else if (!entry.empty && entry.synced) {
+      } else if (entry.synced) {
         synthDot.classList.add('synced');
         synthBtn.title = `Matches ${synthName} slot ${code}`;
         synthBtn.addEventListener('click', (e) => e.stopPropagation());
-      } else if (!entry.empty) {
+      } else {
         synthDot.classList.add('needs-action');
         synthBtn.classList.add('actionable');
         synthBtn.title = `Not stored in ${synthName} slot ${code} — click to store`;
@@ -245,17 +239,6 @@ export function createGroupSidebar(config) {
           e.stopPropagation();
           onStoreSlotToSynth(entry.key);
         });
-      } else if (needsClear) {
-        synthDot.classList.add('needs-action');
-        synthBtn.classList.add('actionable');
-        synthBtn.title = `Cleared — click to store empty patch to ${synthName} slot ${code}`;
-        synthBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          onStoreSlotToSynth(entry.key);
-        });
-      } else {
-        synthBtn.title = 'Empty slot';
-        synthBtn.addEventListener('click', (e) => e.stopPropagation());
       }
       synthBtn.appendChild(synthDot);
 
@@ -320,10 +303,16 @@ export function createGroupSidebar(config) {
     if (elements.btnClearSlot && active) elements.btnClearSlot.disabled = true;
 
     if (mode === 'fetch') {
-      if (elements.btnSendBank) elements.btnSendBank.disabled = active;
+      if (elements.btnSendBank) {
+        elements.btnSendBank.disabled = active;
+        if (active) elements.btnSendBank.classList.remove('force-store');
+      }
       if (elements.btnFetchBank) elements.btnFetchBank.textContent = active ? 'Cancel' : 'Fetch ← Synth';
     } else {
-      if (elements.btnSendBank) elements.btnSendBank.textContent = active ? 'Cancel' : 'Store → Synth';
+      if (elements.btnSendBank) {
+        elements.btnSendBank.textContent = active ? 'Cancel' : 'Store → Synth';
+        if (active) elements.btnSendBank.classList.remove('force-store');
+      }
       if (elements.btnFetchBank) elements.btnFetchBank.disabled = active;
     }
   }
@@ -348,7 +337,7 @@ export function createGroupSidebar(config) {
         const activeKey = getActiveSlotKey(bank);
         if (activeKey === null) return;
         const entry = getSlotEntries(bank).find((e) => e.key === activeKey);
-        if (!entry || entry.empty) return;
+        if (!entry || entry.nameText.trim().toLowerCase() === '/silent') return;
         if (
           confirmClearSlot &&
           !(await confirmClearSlot(entry.code, entry.slot?.name || entry.slot?.patch?.name || ''))
@@ -359,15 +348,16 @@ export function createGroupSidebar(config) {
       });
     }
 
-    if (supportsStoreToRange && elements.btnSendBank) {
-      const updateAltLabel = (altDown) => {
+    if (elements.btnSendBank) {
+      const updateForceState = (altDown) => {
         if (!state.bankTransferActive) {
-          elements.btnSendBank.textContent = altDown ? 'Store Group To…' : 'Store → Synth';
+          elements.btnSendBank.textContent = altDown ? 'Store Now →' : 'Store → Synth';
+          elements.btnSendBank.classList.toggle('force-store', altDown);
         }
       };
-      window.addEventListener('keydown', (e) => { if (e.key === 'Alt') updateAltLabel(true); });
-      window.addEventListener('keyup', (e) => { if (e.key === 'Alt') updateAltLabel(false); });
-      window.addEventListener('blur', () => updateAltLabel(false));
+      window.addEventListener('keydown', (e) => { if (e.key === 'Alt') updateForceState(true); });
+      window.addEventListener('keyup', (e) => { if (e.key === 'Alt') updateForceState(false); });
+      window.addEventListener('blur', () => updateForceState(false));
     }
   }
 

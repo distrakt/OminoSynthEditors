@@ -53,8 +53,8 @@ const store = createBankStore({
   jsonSlotsError: 'Not a valid Kawai XD-5 Kit group JSON file (missing "slots" array)',
   slotCount: KIT_GROUP_SIZE,
   seedTemplates: ['std'],
-  blankTemplate: 'blank',
-  defaultOrigin: { kind: 'init', slotIndex: null, label: 'Init Kit' },
+  blankTemplate: 'silent',
+  defaultOrigin: { kind: 'init', slotIndex: null, label: '/kit' },
   syxExportEmptyMode: 'populated-only',
   slotToHardwareAddress: (slotIdx) => ({ kitIndex: slotIdx, code: formatKitCode(slotIdx) }),
   normalizeOrigin: (origin) => {

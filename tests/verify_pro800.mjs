@@ -168,10 +168,10 @@ assert(dec19.length === 19 && dec19[18].slot === MAX_USER_SLOT, 'Bank19 last slo
 const jsonText = serializeBankJson(bank0);
 const parsedJson = JSON.parse(jsonText);
 assert(typeof parsedJson.slots[0].sysex === 'string' && parsedJson.slots[0].sysex.length === PATCH_SYSEX_LENGTH * 2, `Expected 420-char packed hex sysex, got ${parsedJson.slots[0].sysex?.length}`);
-assert(parsedJson.slots[3].empty === true && parsedJson.slots[3].sysex === '', 'Empty slot JSON should have empty sysex');
+assert(parsedJson.slots[3].empty === false && parsedJson.slots[3].name === '/silent' && parsedJson.slots[3].sysex.length === PATCH_SYSEX_LENGTH * 2, '/silent slot JSON should serialize full packed sysex');
 const rtBank = parseBankJson(jsonText);
-assert(rtBank.name === 'Test Bank A' && rtBank.slots[0].name === 'Init 1-Osc Saw', 'JSON bank round-trip failed');
-assert(rtBank.slots[3].empty === true && rtBank.slots[0].empty === false, 'JSON empty/populated round-trip failed');
+assert(rtBank.name === 'Test Bank A' && rtBank.slots[0].name === '/saw', 'JSON bank round-trip failed');
+assert(rtBank.slots[3].name === '/silent' && rtBank.slots[0].empty === false, 'JSON /silent round-trip failed');
 const defaultBank0 = createEmptyBank('', 0);
 assert(defaultBank0.name === 'pro800-a00-a19.json', `Expected default filename pro800-a00-a19.json, got ${defaultBank0.name}`);
 const defaultBank19 = createEmptyBank('', 19);
@@ -198,11 +198,11 @@ assert(e2 && e2.empty && e2.slot === 100 && e2.reason === 'unwritten-flash', 'un
 const validSyx = encodePatchSysEx(createInitPatch('saw'), 100);
 assert(decodeEmptySlotSysEx(validSyx) === null, 'Valid patch must NOT be treated as empty');
 
-// 10. /empty sentinel round-trip via encodeBankSysEx -> decodeMultiSysEx -> bankFromSysExPatches
+// 10. /silent round-trip via encodeBankSysEx -> decodeMultiSysEx -> bankFromSysExPatches
 const decBank0 = decodeMultiSysEx(syxBank0);
-assert(decBank0[0].patch.name === 'Init 1-Osc Saw', 'Populated slot name wrong');
-assert(decBank0[3].patch.name === '/empty', `Expected empty slot encoded as /empty, got "${decBank0[3].patch.name}"`);
+assert(decBank0[0].patch.name === '/saw', 'Starter slot name wrong');
+assert(decBank0[3].patch.name === '/silent', `Expected blank slot encoded as /silent, got "${decBank0[3].patch.name}"`);
 const importedBank0 = bankFromSysExPatches(decBank0, 'RT');
-assert(importedBank0.slots[0].empty === false && importedBank0.slots[3].empty === true && importedBank0.slots[3].name === '', '/empty sentinel round-trip failed');
+assert(importedBank0.slots[0].name === '/saw' && importedBank0.slots[3].name === '/silent', '/silent round-trip failed');
 
 print('ALL PRO-800 CODEC & BANK TESTS PASSED (64 params, 210B SysEx, 0x6E/0x6F, empty-slot, /empty sentinel, 20 groups)');

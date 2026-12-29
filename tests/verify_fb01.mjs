@@ -201,9 +201,9 @@ assert(formatSlotCode(6, 47) === '7-48', 'ROM formatSlotCode mismatch');
 
 const grp = createEmptyBank('FB01 Test Group', 3); // Bank 2 (2-01..2-16)
 const grpSyx = encodeBankSysEx(grp);
-assert(grpSyx.length === 3 * SINGLE_VOICE_SYSEX_LEN, `Expected 3 populated 139B voices = ${3 * SINGLE_VOICE_SYSEX_LEN}B, got ${grpSyx.length}`);
+assert(grpSyx.length === 16 * SINGLE_VOICE_SYSEX_LEN, `Expected full 16-slot 139B cartridge = ${16 * SINGLE_VOICE_SYSEX_LEN}B, got ${grpSyx.length}`);
 const decGrp = decodeMultiSysEx(grpSyx);
-assert(decGrp.length === 3 && decGrp[0].patch.name === 'InitSaw' && decGrp[1].patch.name === 'Init EP', 'Multi-SysEx 139B decode failed');
+assert(decGrp.length === 16 && decGrp[0].patch.name === '/saw' && decGrp[1].patch.name === '/fm ep' && decGrp[3].patch.name === '/silent', 'Multi-SysEx 139B decode failed');
 
 // Importing a 48-voice .syx bank dump slices matching 16-slot range (e.g. groupId 1 -> voices 16..31)
 const dec48 = decodeMultiSysEx(bankSyx);
@@ -215,9 +215,9 @@ const jsonStr = serializeBankJson(grp);
 const parsed = JSON.parse(jsonStr);
 assert(parsed.synth === 'yamaha-fb01', 'JSON synth id mismatch');
 assert(parsed.slots[0].sysex.length === SINGLE_VOICE_SYSEX_LEN * 2, 'Packed hex length mismatch');
-assert(parsed.slots[3].empty === true && parsed.slots[3].sysex === '', 'Empty slot serialization failed');
+assert(parsed.slots[3].empty === false && parsed.slots[3].name === '/silent' && parsed.slots[3].sysex.length === SINGLE_VOICE_SYSEX_LEN * 2, '/silent slot serialization failed');
 const rtBank = parseBankJson(jsonStr);
-assert(rtBank.name === 'FB01 Test Group' && rtBank.groupId === 3 && rtBank.slots[2].name === 'InitBrs', 'JSON round-trip failed');
+assert(rtBank.name === 'FB01 Test Group' && rtBank.groupId === 3 && rtBank.slots[2].name === '/brass', 'JSON round-trip failed');
 
 let wrongSynthRejected = false;
 try {

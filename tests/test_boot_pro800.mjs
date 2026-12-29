@@ -233,8 +233,8 @@ if (!docDot || !docDot.classList.contains('dirty')) {
 if (!nameInput || nameInput.value !== 'pro800-a00-a19.json' || !nameInput.classList.contains('unlinked')) {
   throw new Error(`Expected unlinked pro800-a00-a19.json filename, got "${nameInput?.value}" (${nameInput?.className})`);
 }
-if (synthStrip.textContent !== '3 not in synth') {
-  throw new Error(`Expected "3 not in synth" strip text, got "${synthStrip.textContent}"`);
+if (synthStrip.textContent !== '20 not in synth') {
+  throw new Error(`Expected "20 not in synth" strip text, got "${synthStrip.textContent}"`);
 }
 
 // Verify clickable red Synth dot stores single slot to Pro-800
@@ -247,8 +247,8 @@ synthDotBtn0.dispatchEvent({ type: 'click', stopPropagation() {} });
 if (sentMidi.length !== sentBeforeSingle + 1 || sentMidi[sentMidi.length - 1].length !== 210) {
   throw new Error(`Expected 1 single-slot 210B SysEx store, got ${sentMidi.length - sentBeforeSingle} messages`);
 }
-if (elementsById.get('bank-synth-strip-text').textContent !== '2 of 3 not in synth') {
-  throw new Error(`Expected "2 of 3 not in synth" after single store, got "${elementsById.get('bank-synth-strip-text').textContent}"`);
+if (elementsById.get('bank-synth-strip-text').textContent !== '19 of 20 not in synth') {
+  throw new Error(`Expected "19 of 20 not in synth" after single store, got "${elementsById.get('bank-synth-strip-text').textContent}"`);
 }
 
 print(`PRO-800 BOOT & FOLLOW-KNOBS PASSED: totalControls=${totalControls}, sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}, chOpts=${chSelect.children.length}`);

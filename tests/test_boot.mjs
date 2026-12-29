@@ -168,14 +168,36 @@ if (which === 'Max') {
   if (nameInput.value !== 'max-80-98.json' || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked max-80-98.json filename, got "${nameInput.value}"`);
   }
-  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '1 not in synth') {
-    throw new Error(`Expected "1 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '19 not in synth') {
+    throw new Error(`Expected "19 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
   }
   const slot0Dots = byId.get('bank-slot-list').children[0].children[2].children[1];
   const compDot = slot0Dots.children[0].children[0];
   const synthDot = slot0Dots.children[1].children[0];
   if (!compDot.classList.contains('disk-unsaved') || !synthDot.classList.contains('needs-action')) {
     throw new Error('Expected MAX slot 80 disk-unsaved + needs-action');
+  }
+  const slot1Row = byId.get('bank-slot-list').children[1];
+  if (!slot1Row.className.includes('disposable')) {
+    throw new Error(`Expected MAX slot 81 (/silent) to have disposable class, got "${slot1Row.className}"`);
+  }
+  if (!byId.get('btn-init-menu').classList.contains('init-suggested') || !byId.get('btn-randomize').classList.contains('init-suggested')) {
+    throw new Error('Expected Init ▾ and Randomize highlighted when active patch is /saw');
+  }
+  await (byId.get('btn-randomize')._listeners.click || [])[0]?.({});
+  if (byId.get('patch-name-input').value !== '/random') {
+    throw new Error(`Expected Randomize on /saw to immediately set "/random", got "${byId.get('patch-name-input').value}"`);
+  }
+  const slot0AfterRand = byId.get('bank-slot-list').children[0];
+  const slot0DotsAfterRand = slot0AfterRand.children[2].children[1];
+  if (slot0AfterRand.children[1].textContent !== '/random') {
+    throw new Error(`Expected MAX slot 80 sidebar name "/random", got "${slot0AfterRand.children[1].textContent}"`);
+  }
+  if (!slot0DotsAfterRand.children[0].children[0].classList.contains('disk-unsaved') || !slot0DotsAfterRand.children[1].children[0].classList.contains('needs-action')) {
+    throw new Error('Expected MAX slot 80 left dot green+black (in Group, unsaved to disk) and right dot red after Randomize');
+  }
+  if (!byId.get('origin-dirty').classList.contains('hidden')) {
+    throw new Error('Expected Scratch to be clean (committed into Group slot) after Randomize on /saw');
   }
   print(`  MAX details: doc="${nameInput.value}", strip="${synthStripText.textContent}"`);
 }
@@ -191,8 +213,8 @@ if (which === 'Matrix1000') {
   if (!nameInput.value.endsWith('.json') || !nameInput.classList.contains('unlinked')) {
     throw new Error(`Expected unlinked .json filename, got "${nameInput.value}"`);
   }
-  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '3 not in synth') {
-    throw new Error(`Expected "3 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
+  if (!synthStrip.className.includes('differs') || synthStripText.textContent !== '20 not in synth') {
+    throw new Error(`Expected "20 not in synth", got "${synthStrip.className}" / "${synthStripText.textContent}"`);
   }
   const slot0Dots = byId.get('bank-slot-list').children[0].children[2].children[1];
   const compDot = slot0Dots.children[0].children[0];

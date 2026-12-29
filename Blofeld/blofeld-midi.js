@@ -260,7 +260,7 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'osc1level', byte: 61, name: 'Osc 1 Level', shortName: 'Osc 1 Level',
-    container: 'ctrl-osc1', control: 'slider', min: 0, max: 127, defaultVal: 127,
+    container: 'ctrl-osc1', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 127,
   },
 
   // ---- OSC 2 (ctrl-osc2, 6 controls) ----
@@ -290,13 +290,13 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'osc2level', byte: 63, name: 'Osc 2 Level', shortName: 'Osc 2 Level',
-    container: 'ctrl-osc2', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-osc2', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 0,
   },
 
   // ---- MIX & GLIDE (ctrl-mix, 3 params across 2 visual rows) ----
   {
     key: 'noiselevel', byte: 67, name: 'Noise Level', shortName: 'Noise Level',
-    container: 'ctrl-osc1', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-osc1', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 0,
   },
   {
     key: 'oscglide', byte: 53, name: 'Glide Enable', shortName: 'Glide',
@@ -396,11 +396,11 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'filter1cutoff', byte: 78, name: 'Filter 1 Cutoff', shortName: 'Cutoff',
-    container: 'ctrl-filter1', control: 'slider', min: 0, max: 127, defaultVal: 110,
+    container: 'ctrl-filter1', control: 'slider', sliderRole: 'cutoff', min: 0, max: 127, defaultVal: 110,
   },
   {
     key: 'filter1resonance', byte: 80, name: 'Filter 1 Resonance', shortName: 'Resonance',
-    container: 'ctrl-filter1', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-filter1', control: 'slider', sliderRole: 'resonance', min: 0, max: 127, defaultVal: 0,
   },
   {
     key: 'filter1drive', byte: 81, name: 'Filter 1 Drive', shortName: 'Drive',
@@ -451,7 +451,7 @@ const DIRECT_PARAMETERS = [
   // ---- AMPLIFIER & VOICE OUTPUT (ctrl-amp, 2 controls) ----
   {
     key: 'amplifiervolume', byte: 121, name: 'Amplifier Volume', shortName: 'Amp Volume',
-    container: 'ctrl-amp', control: 'slider', min: 0, max: 127, defaultVal: 110,
+    container: 'ctrl-amp', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 110,
   },
   {
     key: 'unisono', byte: 58, special: 'unisono', name: 'Unisono Voices', shortName: 'Unisono',
@@ -834,7 +834,7 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'osc3level', byte: 65, name: 'Osc 3 Level', shortName: 'Osc 3 Level',
-    container: 'ctrl-dd-mix', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-dd-mix', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 0,
     skipInitDefault: true,
   },
   {
@@ -854,7 +854,7 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'ringmodlevel', byte: 71, name: 'Ring Mod Level', shortName: 'RingMod Level',
-    container: 'ctrl-dd-mix', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-dd-mix', control: 'slider', sliderRole: 'level', min: 0, max: 127, defaultVal: 0,
     skipInitDefault: true, hint: 'Ring modulation of Osc 1 × Osc 2',
   },
   {
@@ -929,12 +929,12 @@ const DIRECT_PARAMETERS = [
   },
   {
     key: 'filter2cutoff', byte: 98, name: 'Filter 2 Cutoff', shortName: 'Cutoff',
-    container: 'ctrl-dd-filter2', control: 'slider', min: 0, max: 127, defaultVal: 127,
+    container: 'ctrl-dd-filter2', control: 'slider', sliderRole: 'cutoff', min: 0, max: 127, defaultVal: 127,
     skipInitDefault: true,
   },
   {
     key: 'filter2resonance', byte: 100, name: 'Filter 2 Resonance', shortName: 'Resonance',
-    container: 'ctrl-dd-filter2', control: 'slider', min: 0, max: 127, defaultVal: 0,
+    container: 'ctrl-dd-filter2', control: 'slider', sliderRole: 'resonance', min: 0, max: 127, defaultVal: 0,
     skipInitDefault: true,
   },
   {
@@ -1664,7 +1664,7 @@ export function createInitPatch(preset = 'saw') {
   }
 
   if (preset === 'wavetable') {
-    patch.name = 'Init Wavetable';
+    patch.name = '/wavetable';
     bytes[379] = 7; // Lead
     setParamValue(patch, PARAM_BY_KEY.get('osc1shape'), 7); // Resonant
     setParamValue(patch, PARAM_BY_KEY.get('osc1pulsewidth'), 42);
@@ -1682,7 +1682,7 @@ export function createInitPatch(preset = 'saw') {
     setParamValue(patch, PARAM_BY_KEY.get('effect2type'), 6); // Delay
     setParamValue(patch, PARAM_BY_KEY.get('effect2mix'), 28);
   } else if (preset === 'pad') {
-    patch.name = 'Init Pad';
+    patch.name = '/pad';
     bytes[379] = 9; // Pad
     setParamValue(patch, PARAM_BY_KEY.get('osc1shape'), 22); // SquareSaw
     setParamValue(patch, PARAM_BY_KEY.get('osc1pulsewidth'), 48);
@@ -1706,8 +1706,16 @@ export function createInitPatch(preset = 'saw') {
     setParamValue(patch, PARAM_BY_KEY.get('effect1mix'), 58);
     setParamValue(patch, PARAM_BY_KEY.get('effect2type'), 8); // Reverb
     setParamValue(patch, PARAM_BY_KEY.get('effect2mix'), 44);
+  } else if (preset === 'silent') {
+    patch.name = '/silent';
+    bytes[379] = 0; // Init
+    setParamValue(patch, PARAM_BY_KEY.get('osc1level'), 0);
+    setParamValue(patch, PARAM_BY_KEY.get('osc2level'), 0);
+    setParamValue(patch, PARAM_BY_KEY.get('osc3level'), 0);
+    setParamValue(patch, PARAM_BY_KEY.get('noiselevel'), 0);
+    setParamValue(patch, PARAM_BY_KEY.get('amplifiervolume'), 0);
   } else {
-    patch.name = 'Init Saw';
+    patch.name = '/saw';
     bytes[379] = 0; // Init
   }
 

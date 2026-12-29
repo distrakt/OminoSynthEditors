@@ -686,8 +686,8 @@ function setupFakeDom(html) {
   fakeIn.onmidimessage({
     data: m1000Midi.encodePatchSysEx(matchingDump, { opcode: m1000Midi.OPCODE_SINGLE_PATCH, patchNum: 0 }),
   });
-  assert(nameInput.value === 'INIT SAW',
-    `Matrix-1000 Fetch with matching params should keep in-memory name "INIT SAW", got "${nameInput.value}"`);
+  assert(nameInput.value === '/saw',
+    `Matrix-1000 Fetch with matching params should keep in-memory name "/saw", got "${nameInput.value}"`);
 
   const diffDump = m1000Midi.createInitPatch('saw');
   diffDump.name = 'BNK0: 00';

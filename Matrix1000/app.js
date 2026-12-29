@@ -10,6 +10,7 @@ import {
   formatParamValue,
   createInitPatch,
   clonePatch,
+  packPatchBytes,
   encodePatchSysEx,
   decodePatchSysEx,
   encodeParamMessages,
@@ -27,6 +28,18 @@ const { GROUP_SIZE, RAM_GROUPS } = bankStoreMod;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const formatPatch3 = (bank, num) => String(bank * 100 + num).padStart(3, '0');
+const SILENT_MATRIX_BYTES = packPatchBytes(createInitPatch('silent'));
+
+function isMatrixSilentPatch(patch) {
+  if (!patch) return false;
+  const bytes = packPatchBytes(patch);
+  if (bytes.length !== SILENT_MATRIX_BYTES.length) return false;
+  // Bytes 0..7 are the 8-char name (unused on Matrix-1000 hardware); compare sound bytes 8..133
+  for (let i = 8; i < SILENT_MATRIX_BYTES.length; i++) {
+    if (bytes[i] !== SILENT_MATRIX_BYTES[i]) return false;
+  }
+  return true;
+}
 
 const memory = createMemoryMap({
   banks: 10,
@@ -162,22 +175,12 @@ const engine = createEditorEngine({
     brandPrefix: 'OBERHEIM',
     brandAccent: 'MATRIX-1000',
     subtitle: '6-Voice Analog Synthesizer · Web MIDI Voice & Patch Group Editor',
-    midiInTitle: 'Connect to Matrix-1000 MIDI OUT (for Fetch)',
-    midiOutTitle: 'Connect to Matrix-1000 MIDI IN',
     midiChannelTitle: 'MIDI Basic Channel (Matrix-1000 defaults to Channel 1 / OMNI)',
     initialLedDigits: '000',
     patchNameTitle: 'Patch name (saved in your group file; Matrix-1000 hardware does not store patch names)',
     fetchBtnTitle: "Fetch any patch (000–999) or Matrix-1000's live edit buffer into the scratch patch",
     resendBtnTitle: "Re-send the scratch patch to Matrix-1000's live edit buffer",
     storeToBtnTitle: 'Choose any writable user slot (000–199) to save or store the scratch patch',
-    importSyxTitle: 'Import a single or multi-patch Matrix-1000/6 .syx file into the scratch patch',
-    sidebarAriaLabel: '20-Slot Patch Group Manager',
-    eyebrow: 'PATCH GROUP (20 SLOTS)',
-    filenamePlaceholder: 'matrix1000-000-019.json',
-    rangeSelectTitle: 'Switch to a Matrix-1000 user range (000–199) and fetch its patches',
-    storeBankTitle: 'Store populated slots to the current range on Matrix-1000 (Option-click to Store Group To… a different range; Memory Protect must be OFF)',
-    fetchBankTitle: 'Fetch all 20 slots in the current range from Matrix-1000',
-    exportBankSyxTitle: 'Export all 20 slots in this group as a .syx file',
     monitor: {
       byteCountText: '275 bytes',
       headerHtml: 'Scratch Patch SysEx Dump (Edit Buffer <code>0DH</code> &middot; Checksum <code id="sysex-checksum">--</code>)',
@@ -194,7 +197,7 @@ const engine = createEditorEngine({
       hintHtml: 'Matrix-1000 hardware does not retain patch names — names are kept in your group file. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF to store to hardware.',
     },
     storeGroupDialog: {
-      subtitle: 'Write all 20 slots in this patch group to any Matrix-1000 user range (000–199).',
+      subtitle: 'Write all populated slots in this patch group to a Matrix-1000 slot range (000–199).',
       hintHtml: 'Overwrites the chosen 20-slot range on Matrix-1000. Ensure <strong>Memory Protect (Ext. Funct. #6)</strong> is OFF.',
     },
     fetchDialog: {
@@ -206,7 +209,6 @@ const engine = createEditorEngine({
       selectOnlyTitle: 'Select this Bank & Patch on Matrix-1000 without changing Scratch',
       editBufTitle: 'Request current active Edit Buffer (04H type=4)',
     },
-    archiveBrowserSubtitle: 'Audition old patches straight into the Matrix-1000 Edit Buffer (0DH) or pull favorites into your active 20-slot patch group.',
     setupGuide: {
       title: 'Oberheim Matrix-1000 — Front-Panel Setup',
       intro: 'Check these settings on your Matrix-1000 before storing patches:',
@@ -219,8 +221,6 @@ const engine = createEditorEngine({
       ],
       logHint: 'Matrix-1000 setup: Memory Protect = OFF for Bank 0–1 stores · match MIDI Channel',
     },
-    stashTitle: 'Archive Group & Start Fresh 20',
-    stashSubtitle: 'Saves a dated snapshot to your local Group Archive, optionally saves a backup copy to disk, and starts a fresh 20-slot patch group.',
     layout: {
       modules: [
         {
@@ -382,24 +382,28 @@ const engine = createEditorEngine({
   initTemplates: [
     {
       buttonId: 'btn-init-saw',
-      buttonLabel: 'Init 1-Osc Saw',
-      label: 'Init 1-Osc Saw',
-      title: 'MAX-style single-oscillator Sawtooth init (Mix = DCO 1 only)',
+      label: 'Saw',
+      title: 'MAX-style single-oscillator Sawtooth (Mix = DCO 1 only) (/saw)',
       create: () => createInitPatch('saw'),
     },
     {
       buttonId: 'btn-init-brass',
-      buttonLabel: 'Init Brass',
-      label: 'Init 2-Osc Brass',
-      title: 'Detuned 2-oscillator Oberheim Brass template',
+      label: 'Brass',
+      title: 'Detuned 2-oscillator Oberheim Brass (/brass)',
       create: () => createInitPatch('brass'),
     },
     {
       buttonId: 'btn-init-pad',
-      buttonLabel: 'Init PWM Pad',
-      label: 'Init PWM Pad',
-      title: 'Lush dual-PWM Pad template',
+      label: 'Pad',
+      title: 'Lush dual-PWM Pad (/pad)',
       create: () => createInitPatch('pad'),
+    },
+    {
+      id: 'silent',
+      buttonId: 'btn-init-silent',
+      label: 'Silent',
+      title: 'Muted placeholder patch (/silent)',
+      create: () => createInitPatch('silent'),
     },
   ],
 
@@ -564,7 +568,9 @@ const engine = createEditorEngine({
 
     extractFetchedSlot: (decoded, addr) => {
       const fullStr = formatPatch3(addr.bank, addr.patchNum);
-      const name = decoded.patch.name || `Patch ${fullStr}`;
+      const name = isMatrixSilentPatch(decoded.patch)
+        ? '/silent'
+        : decoded.patch.name || `Patch ${fullStr}`;
       return { empty: false, patch: decoded.patch, name };
     },
 
@@ -594,7 +600,8 @@ const engine = createEditorEngine({
 
           if (ctx.resolveGroupFetch(decoded)) return true;
 
-          const resolvedName = decoded.patch.name;
+          const resolvedName = isMatrixSilentPatch(decoded.patch) ? '/silent' : decoded.patch.name;
+          if (resolvedName === '/silent') decoded.patch.name = '/silent';
           const origin = isEditBuf
             ? memory.makeNonSlotOrigin('editbuf', `Edit Buffer${resolvedName ? ' · ' + resolvedName : ''}`)
             : memory.makeSlotOrigin({ bank, patchNum: decoded.patchNum }, resolvedName);

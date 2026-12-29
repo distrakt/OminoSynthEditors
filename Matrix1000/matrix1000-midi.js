@@ -166,8 +166,8 @@ export const PARAMETERS = [
   { byte: 89, param: 14, key: 'dco2PwLfo2',name: 'DCO 2 PW ← LFO 2', shortName: '→ DCO 2 PW', bits: 7, signed: true, min: -63, max: 63, tier: 'core', section: 'lfo', group: 'lfo2', control: 'slider', formatValue: fmtSigned, hint: 'LFO 2 pulse-width modulation to DCO 2' },
 
   // ==================== FILTER & ENV 1 (CORE) ====================
-  { byte: 26, param: 21, key: 'vcfFreq',   name: 'VCF Cutoff Frequency', shortName: 'Cutoff', bits: 7, signed: false, min: 0, max: 127, tier: 'core', section: 'filter', group: 'core', control: 'slider', hint: '24 dB/oct 4-pole low-pass filter cutoff (0–127)' },
-  { byte: 27, param: 24, key: 'vcfRes',    name: 'VCF Resonance', shortName: 'Resonance', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'filter', group: 'core', control: 'slider', hint: 'Filter resonance / emphasis (0–63)' },
+  { byte: 26, param: 21, key: 'vcfFreq',   name: 'VCF Cutoff Frequency', shortName: 'Cutoff', bits: 7, signed: false, min: 0, max: 127, tier: 'core', section: 'filter', group: 'core', control: 'slider', sliderRole: 'cutoff', hint: '24 dB/oct 4-pole low-pass filter cutoff (0–127)' },
+  { byte: 27, param: 24, key: 'vcfRes',    name: 'VCF Resonance', shortName: 'Resonance', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'filter', group: 'core', control: 'slider', sliderRole: 'resonance', hint: 'Filter resonance / emphasis (0–63)' },
   { byte: 30, param: 30, key: 'vcfFm',     name: 'VCF FM Amount', shortName: 'Filter FM', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'filter', group: 'core', control: 'slider', hint: 'Audio-rate DCO 1 → Filter FM (metallic/bell/woody grit)' },
   { byte: 90, param: 22, key: 'vcfEnv1',   name: 'VCF Cutoff ← Env 1', shortName: 'Env 1 Amt', bits: 7, signed: true, min: -63, max: 63, tier: 'core', section: 'filter', group: 'core', control: 'slider', formatValue: fmtSigned, hint: 'Filter envelope depth (-63 inverted to +63 positive)' },
   { byte: 29, param: 26, key: 'vcfKbd',    name: 'VCF Keyboard / Glide', shortName: 'Tracking', bits: 2, signed: false, min: 0, max: 3, tier: 'core', section: 'filter', group: 'core', control: 'bitmask', options: ['Glide', 'Key Track'], hint: 'Apply Portamento and/or Keyboard tracking to VCF cutoff' },
@@ -183,7 +183,7 @@ export const PARAMETERS = [
   { byte: 62, param: 63, key: 'env2S',     name: 'Env 2 Sustain', shortName: 'Sustain', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'amp', group: 'env2', control: 'slider' },
   { byte: 63, param: 64, key: 'env2R',     name: 'Env 2 Release', shortName: 'Release', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'amp', group: 'env2', control: 'slider' },
 
-  { byte: 31, param: 27, key: 'vca1Amt',   name: 'VCA 1 Level', shortName: 'Voice Level', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'amp', group: 'output', control: 'slider', hint: 'Initial VCA 1 gain (63 = full)' },
+  { byte: 31, param: 27, key: 'vca1Amt',   name: 'VCA 1 Level', shortName: 'Voice Level', bits: 6, signed: false, min: 0, max: 63, tier: 'core', section: 'amp', group: 'output', control: 'slider', sliderRole: 'level', hint: 'Initial VCA 1 gain (63 = full)' },
   { byte: 93, param: 29, key: 'vca2Env2',  name: 'VCA 2 ← Env 2', shortName: 'Env 2 → VCA', bits: 7, signed: true, min: -63, max: 63, tier: 'core', section: 'amp', group: 'output', control: 'slider', formatValue: fmtSigned, hint: 'Depth of Amp Envelope (Env 2) to VCA 2 (+63 normal)' },
   { byte: 92, param: 28, key: 'vca1Vel',   name: 'VCA 1 ← Velocity', shortName: 'Velocity → Amp', bits: 7, signed: true, min: -63, max: 63, tier: 'core', section: 'amp', group: 'output', control: 'slider', formatValue: fmtSigned, hint: 'Key velocity dynamics on output volume' },
 
@@ -455,10 +455,18 @@ export function createInitPatch(template = 'saw') {
   params[93] = 63;  // VCA 2 <- Env 2 = full (+63)
 
   const mods = Array.from({ length: 10 }, () => ({ src: 0, amt: 0, dst: 0 }));
-  let name = 'INIT SAW';
+  let name = '/saw';
 
-  if (template === 'brass') {
-    name = '2OSC BRS';
+  if (template === 'silent') {
+    name = '/silent';
+    params[13] = 0;   // DCO 1 Wave off
+    params[18] = 0;   // DCO 2 Wave off
+    params[26] = 0;   // VCF Cutoff closed
+    params[31] = 0;   // VCA 1 Level silent
+    params[62] = 0;   // Env 2 Sustain 0
+    params[93] = 0;   // VCA 2 <- Env 2 off
+  } else if (template === 'brass') {
+    name = '/brass';
     params[19] = 5;   // Detune +5
     params[20] = 32;  // Even DCO 1 + DCO 2 mix
     params[26] = 44;  // Warm cutoff
@@ -473,7 +481,7 @@ export function createInitPatch(template = 'saw') {
     params[63] = 18;  // Amp release
     params[92] = 22;  // Touch of velocity
   } else if (template === 'pad') {
-    name = 'PWM PAD ';
+    name = '/pad';
     params[13] = 1;   // DCO 1 Pulse
     params[18] = 1;   // DCO 2 Pulse
     params[19] = -4;  // Subtle detune

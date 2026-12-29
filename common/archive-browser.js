@@ -26,7 +26,9 @@ export function createArchiveBrowser({
   guardUnsavedScratch,
   confirmReplaceGroup = null,
   onLoadWholeGroup,
-  onAuditionSlot,
+  onAuditionSlot = null,
+  onAuditionStart = null,
+  onAuditionStop = null,
   onPullSlot,
   setActionStatus,
 }) {
@@ -79,7 +81,7 @@ export function createArchiveBrowser({
 
     for (const entry of entries) {
       const row = document.createElement('div');
-      row.className = `browser-patch-row${entry.empty ? ' empty' : ''}`;
+      row.className = `browser-patch-row${entry.disposable || entry.empty ? ' disposable' : ''}`;
 
       const num = document.createElement('span');
       num.className = 'slot-num';
@@ -91,10 +93,32 @@ export function createArchiveBrowser({
 
       const btnAudition = document.createElement('button');
       btnAudition.type = 'button';
-      btnAudition.className = 'btn btn-mini';
+      btnAudition.className = 'btn btn-mini btn-audition';
       btnAudition.textContent = '♪ Audition';
-      btnAudition.title = auditionTooltip;
-      btnAudition.addEventListener('click', () => onAuditionSlot(entry));
+      btnAudition.title = auditionTooltip
+        ? `${auditionTooltip} (hold to play Middle C)`
+        : 'Load patch on synth and hold to play Middle C (C4)';
+      if (onAuditionStart) {
+        const stop = () => onAuditionStop?.();
+        btnAudition.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          onAuditionStart(entry, btnAudition);
+        });
+        btnAudition.addEventListener('pointerup', stop);
+        btnAudition.addEventListener('pointerleave', stop);
+        btnAudition.addEventListener('pointercancel', stop);
+        btnAudition.addEventListener('keydown', (e) => {
+          if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+            e.preventDefault();
+            onAuditionStart(entry, btnAudition);
+          }
+        });
+        btnAudition.addEventListener('keyup', (e) => {
+          if (e.key === ' ' || e.key === 'Enter') stop();
+        });
+      } else if (onAuditionSlot) {
+        btnAudition.addEventListener('click', () => onAuditionSlot(entry));
+      }
 
       const btnPull = document.createElement('button');
       btnPull.type = 'button';
@@ -154,6 +178,11 @@ export function createArchiveBrowser({
   function bind() {
     elements.btnOpenBrowser?.addEventListener('click', openBrowser);
     elements.btnCloseBrowser?.addEventListener('click', () => elements.bankBrowserDialog.close());
+    elements.bankBrowserDialog?.addEventListener('close', () => onAuditionStop?.());
+    if (onAuditionStop) {
+      window.addEventListener('pointerup', () => onAuditionStop());
+      window.addEventListener('blur', () => onAuditionStop());
+    }
     elements.browserDestSlot?.addEventListener('change', () => {
       elements.browserDestSlot.blur();
       renderBrowser();
