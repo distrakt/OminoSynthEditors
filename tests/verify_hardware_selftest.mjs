@@ -5,10 +5,12 @@ import {
   NOTE_COUNT,
   NOTE_LOW,
   classifyResult,
+  classifyWireTransport,
   createSelfTestRunner,
   findSweepParams,
   msStats,
   noteSequence,
+  pickRomTestSlot,
   pickTestSlots,
   planBatches,
   testValues,
@@ -40,6 +42,8 @@ function assert(cond, msg) {
   const picked1D = pickTestSlots(mem1D);
   assert(picked1D.length === 2, '1D should pick 2 slots');
   assert(picked1D[0].code === '#97' && picked1D[1].code === '#98', `1D expected #97,#98 got ${picked1D.map((s) => s.code)}`);
+  const rom1D = pickRomTestSlot(mem1D);
+  assert(rom1D && rom1D.code === '#00', `1D expected ROM slot #00, got ${rom1D?.code}`);
 
   // 2D with trailing scratch slot (4 banks x 100, D99 = scratch)
   const letters = ['A', 'B', 'C', 'D'];
@@ -79,6 +83,18 @@ function assert(cond, msg) {
   assert(classifyResult({ wrote: 64, read: 0, before: 0, min: 0, max: 127 }) === 'LOST', 'unchanged is LOST');
   assert(classifyResult({ wrote: 64, read: 63, before: 0, min: 0, max: 127 }) === 'QUANT', 'within 3% is QUANT');
   assert(classifyResult({ wrote: 64, read: 12, before: 0, min: 0, max: 127 }) === 'FAIL', 'far off is FAIL');
+
+  assert(classifyWireTransport([Uint8Array.from([0xf0, 0x10, 0x06, 0x00, 0x01, 0xf7])]) === 'SysEx', 'F0 is SysEx');
+  assert(classifyWireTransport([Uint8Array.from([0xb0, 74, 64])]) === 'CC', 'B0 single CC is CC');
+  assert(
+    classifyWireTransport([
+      Uint8Array.from([0xb0, 99, 0]),
+      Uint8Array.from([0xb0, 98, 39]),
+      Uint8Array.from([0xb0, 6, 1]),
+      Uint8Array.from([0xb0, 38, 72]),
+    ]) === 'NRPN',
+    'CC 99/98/6/38 sequence is NRPN'
+  );
 
   // 4-point checkerboard testValues across unsigned, non-power-of-two, tiny, and signed ranges
   assert(testValues({ min: 0, max: 63 }).join(',') === '0,21,42,63', `0..63 got ${testValues({ min: 0, max: 63 })}`);
@@ -309,6 +325,8 @@ function makeSimSynth(faults = {}) {
   assert(res.failures === 0, `Clean run expected 0 failures, got ${res.failures}:\n${res.text}`);
   assert(lastFrac === 1, `Expected final progress 1, got ${lastFrac}`);
   assert(res.text.includes('Restore: OK (#07)  OK (#08)'), `Expected OK restore line:\n${res.text}`);
+  assert(res.text.includes('PASS all params + name match'), `Expected random full patch + name PASS:\n${res.text}`);
+  assert(res.text.includes('Hardware patch names:    OK ("SelfTest" round-trip exact)'), `Expected hardware patch name capability:\n${res.text}`);
   assert(res.text.includes('Loaded: 2026-12-27 16:00:00'), `Expected Loaded build line:\n${res.text}`);
   assert(res.text.includes('0 differing params, 0 differing bytes'), `Expected 0 diffs in whole-patch (including bit-packed wireKey):\n${res.text}`);
   assert(res.text.includes('Timing (elapsed ') && res.text.includes('Post-store read:'), `Expected timing benchmark lines:\n${res.text}`);
@@ -386,8 +404,8 @@ stories.story(
     assert(res.text.includes('QUANT 1'), `Expected QUANT 1:\n${res.text}`);
     assert(res.text.includes('COUPLED 1'), `Expected COUPLED 1:\n${res.text}`);
     assert(res.text.includes('LOST 3'), `Expected LOST 3:\n${res.text}`);
-    const lostLines = res.text.split('\n').filter((l) => l.trim().startsWith('LOST '));
-    assert(lostLines.length === 1, `Expected LOST to fit on 1 line, got ${lostLines.length}:\n${res.text}`);
+    const lostLines = res.formatReport({ verbose: false }).split('\n').filter((l) => l.trim().startsWith('LOST '));
+    assert(lostLines.length === 1, `Expected LOST summary to fit on 1 line, got ${lostLines.length}:\n${res.text}`);
     assert(res.text.includes('FAIL 2'), `Expected FAIL 2 (badWriteKey + wrapMaxKey promoted from LOST):\n${res.text}`);
     assert(res.text.includes('Packed Low') && res.text.includes('wrote 7  read 0'), `Expected wrapMaxKey detail line:\n${res.text}`);
     assert(res.text.includes('also changed: #6 LFO Rate'), `Expected coupling attribution:\n${res.text}`);
@@ -395,10 +413,10 @@ stories.story(
   }
 );
 
-// ==================== 5. ABORT MID-RUN STILL RESTORES SLOTS ====================
+// ==================== 5. STOP MID-RUN STILL RESTORES SLOTS ====================
 stories.story(
-  'Mid-run Abort flushes partial results and still restores hardware slots',
-  'Aborting a slow or stuck test should preserve the diagnostics collected so far (tagged [partial]) and still attempt to restore the user’s original hardware slots before exiting.',
+  'Mid-run Stop flushes partial results and still restores hardware slots',
+  'Stopping a slow or stuck test should preserve the diagnostics collected so far (tagged [partial]) and still attempt to restore the user’s original hardware slots before exiting.',
   async () => {
     const sim = makeSimSynth();
     const orig7 = sim.env.patch.clone(sim.hwSlots[7]);
@@ -412,28 +430,55 @@ stories.story(
       }
     );
     assert(res.aborted === true, 'Run should report aborted=true');
-    assert(res.text.includes('ABORTED by user.'), 'Report should mention abort');
-    assert(res.text.includes('[partial]'), `Aborted run mid-section should flush partial summary:\n${res.text}`);
+    assert(res.text.includes('STOPPED by user.'), 'Report should mention user stop');
+    assert(res.text.includes('SUMMARY: stopped,') && res.text.endsWith('STOPPED'), `Expected stopped summary & footer:\n${res.text}`);
+    assert(res.text.includes('[partial]'), `Stopped run mid-section should flush partial summary:\n${res.text}`);
     assert(
       Array.from(sim.hwSlots[7].bytes).join(',') === Array.from(orig7.bytes).join(',') &&
         Array.from(sim.hwSlots[8].bytes).join(',') === Array.from(orig8.bytes).join(','),
-      'Aborted run must still restore both slots'
+      'Stopped run must still restore both slots'
     );
   }
 );
 
-// ==================== 6. UNREADABLE BACKUP SLOT GUARD ====================
-{
-  const sim = makeSimSynth({ unreadableSlotId: 7 });
-  const orig8 = sim.env.patch.clone(sim.hwSlots[8]);
-  const runner = createSelfTestRunner(sim.env);
-  const res = await runner.run({ roundTrip: true, wholePatch: false, audible: false });
-  assert(res.fatal && res.fatal.includes('could not read slot #07'), `Expected unreadable backup guard, got: ${res.fatal}`);
-  assert(
-    Array.from(sim.hwSlots[8].bytes).join(',') === Array.from(orig8.bytes).join(','),
-    'Must not overwrite slot #08 when backup of #07 fails'
-  );
-}
+// ==================== 6. GRACEFUL SYSEX READ FAILURE (X COLUMNS + NOTHING OVERWRITTEN) ====================
+stories.story(
+  'Graceful SysEx read failure: skip dependent writes, keep running working sections, mark X in table',
+  'If initial backup slot read fails (e.g. virtual synth without slot requests or loose cable), skip slot writes so nothing is overwritten, report SysEx read failed, still run Scratch/Audible tests, and mark failed columns with X in the parameter table (even X X if both fail).',
+  async () => {
+    // 6a. Slot backup read fails (#07 unreadable), Scratch still succeeds -> PASS  X
+    const sim = makeSimSynth({ unreadableSlotId: 7 });
+    const orig8 = sim.env.patch.clone(sim.hwSlots[8]);
+    const res = await createSelfTestRunner(sim.env).run({ roundTrip: true, wholePatch: false, audible: false });
+    assert(!res.fatal, `Unreadable slot should fail gracefully without fatal abort: ${res.fatal}`);
+    assert(res.failures === 1, `Expected 1 failure for failed slot SysEx read, got ${res.failures}:\n${res.text}`);
+    assert(
+      res.text.includes('SysEx read failed') &&
+        res.text.includes('[1] PARAM ROUND-TRIP (scratch)') &&
+        res.text.includes('PASS 9'),
+      `Expected Scratch PASS + slot SysEx read failed:\n${res.text}`
+    );
+    assert(
+      res.text.includes('PASS     X        #0 Osc Pitch'),
+      `Expected PASS / X row when Scratch worked and Slot failed:\n${res.text}`
+    );
+    assert(
+      Array.from(sim.hwSlots[8].bytes).join(',') === Array.from(orig8.bytes).join(','),
+      'Must not overwrite slot #08 when backup of #07 fails'
+    );
+
+    // 6b. Both Scratch and Slot SysEx reads fail -> still prints param table with X  X
+    const simDead = makeSimSynth({ unreadableSlotId: 7 });
+    simDead.env.readScratch = async () => null;
+    const resDead = await createSelfTestRunner(simDead.env).run({ roundTrip: true, wholePatch: true, audible: false });
+    assert(!resDead.fatal && resDead.failures === 2, `Expected 2 failures (scratch + slot), got ${resDead.failures}:\n${resDead.text}`);
+    assert(
+      resDead.text.includes('X        X        #0 Osc Pitch') &&
+        resDead.text.includes('X        X        #7 Dump Only Flag'),
+      `Expected X / X param rows when neither SysEx read works:\n${resDead.text}`
+    );
+  }
+);
 
 // ==================== 7. RESTORE FAILURE REPORTED ====================
 {
@@ -502,8 +547,147 @@ stories.story(
   }
 );
 
+// ==================== 9. DETAILED REPORT (CAPABILITIES + DIFFABLE PARAM TABLE + FOOTER) ====================
+stories.story(
+  'Always-detailed self-test report (capabilities + diffable param table + repeat footer)',
+  'Every completed report leads with the crisp executive summary and follows with a human-scale capabilities checklist, a diffable 1-line-per-param probe table (with self-contained [scratch: ok; slot: ...] notes), and an end-of-report repeat summary footer so pasted reports are clearly unclipped.',
+  async () => {
+    const sim = makeSimSynth();
+    sim.hwSlots[7].bytes[8] = 3;
+    const origStore = sim.env.storeSlot;
+    sim.env.storeSlot = async (addr, patchObj) => {
+      const mutated = sim.env.patch.clone(patchObj);
+      if (mutated.bytes[0] >= 32) mutated.bytes[0] &= 0x1f;
+      return origStore(addr, mutated);
+    };
+    sim.env.knownQuirks = [
+      {
+        section: 'slot',
+        key: 'oscPitch',
+        matches: ({ wrote, read }) => wrote >= 32 && read === (wrote & 0x1f),
+        expected: ({ wrote }) => wrote >= 32,
+        reason: 'packed RAM drops bit 5',
+      },
+    ];
+    const res = await createSelfTestRunner(sim.env).run({
+      roundTrip: true,
+      wholePatch: true,
+      audible: false,
+    });
+    const verboseText = res.text;
+    const compactText = res.formatReport({ verbose: false });
+    assert(!compactText.includes('VERIFIED CAPABILITIES'), 'Compact formatReport({ verbose: false }) omits appendix');
+    assert(verboseText.startsWith(compactText), 'Default detailed report preserves compact summary verbatim at top');
+    assert(verboseText.includes('VERIFIED CAPABILITIES'), 'Detailed report must include VERIFIED CAPABILITIES');
+    assert(
+      verboseText.includes('Edit buffer read/write:  OK (4/4 staggered full-patch SysEx passes + read-back)'),
+      `Expected edit buffer capability with 4/4 staggered SysEx passes:\n${verboseText}`
+    );
+    assert(verboseText.includes('[1b] SYSEX FULL PATCH (scratch)') && verboseText.includes('PASS 4/4 staggered passes'), `Expected [1b] scratch SysEx pass:\n${verboseText}`);
+    assert(verboseText.includes('Whole-patch vs params:   OK'), `Expected whole-patch capability:\n${verboseText}`);
+    assert(verboseText.includes('Dump-only params:        1'), `Expected dump-only count:\n${verboseText}`);
+    assert(verboseText.includes('Pacing used:'), `Expected pacing line:\n${verboseText}`);
+    assert(verboseText.includes('TESTED PARAMETERS (9 live, 1 dump-only)'), `Expected param table header:\n${verboseText}`);
+    assert(
+      verboseText.includes(
+        'SCRATCH: set via individual live SysEx, retrieved via Edit Buffer SysEx\n' +
+          '  SLOT:    set via full-patch SysEx to #07, retrieved via slot SysEx request\n\n' +
+          '  SCRATCH  SLOT     PARAM'
+      ),
+      `Expected SCRATCH/SLOT method lines followed by blank line before table header:\n${verboseText}`
+    );
+    assert(
+      verboseText.includes('PASS     KNOWN') &&
+        verboseText.includes('0, 21, 42→10, 63→31') &&
+        verboseText.includes('[scratch: ok; slot: packed RAM drops bit 5]'),
+      `Expected self-contained quirk row with scratch: ok:\n${verboseText}`
+    );
+    assert(verboseText.includes('DUMP     DUMP') && verboseText.includes('whole-patch only'), `Expected dump-only row:\n${verboseText}`);
+    const vLines = verboseText.split('\n');
+    assert(vLines[vLines.length - 2] === '-----', `Expected ----- divider above footer:\n${verboseText}`);
+    assert(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} SimSynth \d+\.\ds 8 PASS 1 KNOWN 0 FAIL$/.test(vLines[vLines.length - 1]),
+      `Unexpected verbose footer line: "${vLines[vLines.length - 1]}"`
+    );
+  }
+);
+
+// ==================== 10. ROM SLOT READ, PATCH NAME QUIRKS, AND [1b] NEGATIVE SYSEX TEST ====================
+stories.story(
+  'Read-only ROM slot check, hardware patch-name round-trip, and [1b] Scratch SysEx corruption detection',
+  'Synths with ROM banks get a zero-risk read-only check on the first ROM slot; synths with hardware names verify name round-trip inside [2b] while nameless synths (like MAX and Matrix-1000) report "none on hardware" without failing; and [1b] catches full-patch Scratch SysEx corruption that single-param tests might miss.',
+  async () => {
+    // 10a. ROM slot read + hasHardwareName: false (Matrix-1000 style fabricated name)
+    const simRom = makeSimSynth();
+    const memWithRom = createMemoryMap({
+      totalSlots: 10,
+      slotKind: ({ id }) => (id < 2 ? 'rom' : id === 9 ? 'scratch' : 'user'),
+      formatCode: ({ id }) => `#0${id}`,
+    });
+    simRom.env.memory = memWithRom;
+    simRom.hwSlots[0].name = 'ROM BRASS';
+    simRom.env.patch.hasHardwareName = false;
+    const origStoreRom = simRom.env.storeSlot;
+    simRom.env.storeSlot = async (addr, patchObj) => {
+      const copy = simRom.env.patch.clone(patchObj);
+      copy.name = 'BNK1: 99'; // Matrix-1000 fabricates name on dump
+      return origStoreRom(addr, copy);
+    };
+    const resRom = await createSelfTestRunner(simRom.env).run({
+      roundTrip: true,
+      wholePatch: false,
+      audible: false,
+    });
+    assert(resRom.failures === 0, `ROM + hasHardwareName:false should have 0 failures:\n${resRom.text}`);
+    assert(resRom.text.includes('[2c] ROM SLOT READ (#00)') && resRom.text.includes('PASS read cleanly ("ROM BRASS")'), `Expected [2c] ROM PASS:\n${resRom.text}`);
+    assert(resRom.text.includes('ROM slot read:           OK (#00 "ROM BRASS")'), `Expected ROM capability line:\n${resRom.text}`);
+    assert(
+      resRom.text.includes('Hardware patch names:    none on hardware (synth returned "BNK1: 99")'),
+      `Expected fabricated-name note:\n${resRom.text}`
+    );
+
+    // 10b. Hardware patch name corruption fails [2b] loudly
+    const simBadName = makeSimSynth();
+    const origStoreBN = simBadName.env.storeSlot;
+    simBadName.env.storeSlot = async (addr, patchObj) => {
+      const copy = simBadName.env.patch.clone(patchObj);
+      if (copy.name === 'SelfTest') copy.name = 'GARBLED!';
+      return origStoreBN(addr, copy);
+    };
+    const resBadName = await createSelfTestRunner(simBadName.env).run({
+      roundTrip: true,
+      wholePatch: false,
+      audible: false,
+    });
+    assert(resBadName.failures === 1, `Corrupted hardware patch name must count as 1 failure:\n${resBadName.text}`);
+    assert(resBadName.text.includes('FAIL patch name differs') && resBadName.text.includes('wrote "SelfTest"  read "GARBLED!"'), `Expected patch name FAIL detail:\n${resBadName.text}`);
+
+    // 10c. [1b] negative test: corrupting a byte in writeScratch causes [1b] SYSEX FULL PATCH (scratch) to FAIL
+    const simBadSyx = makeSimSynth();
+    const origWriteSc = simBadSyx.env.writeScratch;
+    simBadSyx.env.writeScratch = async (patchObj) => {
+      const copy = simBadSyx.env.patch.clone(patchObj);
+      // Corrupt dump-only byte 7 whenever set to 1 in a full-patch Scratch SysEx dump
+      if (copy.bytes[7] === 1) copy.bytes[7] = 0;
+      return origWriteSc(copy);
+    };
+    const resBadSyx = await createSelfTestRunner(simBadSyx.env).run({
+      roundTrip: true,
+      wholePatch: false,
+      audible: false,
+    });
+    assert(resBadSyx.failures >= 1, `Corrupted Scratch SysEx dump must FAIL [1b]:\n${resBadSyx.text}`);
+    assert(
+      resBadSyx.text.includes('[1b] SYSEX FULL PATCH (scratch)') &&
+        resBadSyx.text.includes('FAIL 1 params differ') &&
+        resBadSyx.text.includes('#7 Dump Only Flag'),
+      `Expected [1b] to catch corrupted dump-only byte:\n${resBadSyx.text}`
+    );
+  }
+);
+
 await stories.run();
 
 if (!stories.showStories) {
-  print('OK: hardware-selftest unit & simulated-synth verification passed (8 test groups).');
+  print('OK: hardware-selftest unit & simulated-synth verification passed (10 test groups).');
 }

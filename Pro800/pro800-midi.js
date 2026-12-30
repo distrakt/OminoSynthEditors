@@ -86,6 +86,44 @@ export function formatDisplay999(v14) {
   return String(Math.round((v14 / MAX_14BIT) * 999)).padStart(3, '0');
 }
 
+export function v14ToU11(v14) {
+  const c = Math.max(0, Math.min(MAX_14BIT, Math.round(Number(v14) || 0)));
+  if (c >= MAX_14BIT) return 0x7FF;
+  return Math.min(0x7FF, (v14ToU16(c) + 16) >>> 5);
+}
+
+function formatSignedSemis(st) {
+  if (Math.abs(st) < 0.005) return '0.00';
+  const sign = st > 0 ? '+' : '−';
+  return `${sign}${Math.abs(st).toFixed(2)}`;
+}
+
+/**
+ * Format Osc A/B Frequency as `<±S.CC | fixed> (<hex3>) <dec3>` based on the
+ * oscillator's Pitch Mode (0=Free ±36 st, 1=Semi ±12 st, 2=Oct ±36 st in 7 bins, 3=Fixed).
+ */
+export function formatOscFreqValue(v14, mode = 1) {
+  const c = Math.max(0, Math.min(MAX_14BIT, Math.round(Number(v14) || 0)));
+  const u16 = v14ToU16(c);
+  const u11 = v14ToU11(c);
+  const hex3 = u11.toString(16).toUpperCase().padStart(3, '0');
+  const dec3 = formatDisplay999(c);
+  if (mode === 3) return `fixed (${hex3}) ${dec3}`;
+  const hwU16 = (u11 << 5) | 0x1F;
+  let st;
+  if (mode === 2) {
+    // Oct: ±3 octaves (7 zones; hardware-calibrated hex thresholds 124/249/36D/492/5B6/6DB)
+    st = (((hwU16 * 7) >>> 16) - 3) * 12;
+  } else if (mode === 1) {
+    // Semi: ±12 semitones (hardware-calibrated hex thresholds 02A, 3D5, 42A, 480, 4D5, ..., 7D5)
+    st = (((hwU16 * 24 + 32768) >>> 16) - 12);
+  } else {
+    // Free: ±36 semitones (±3 octaves, continuous)
+    st = (u16 / 65535 - 0.5) * 72;
+  }
+  return `${formatSignedSemis(st)} (${hex3}) ${dec3}`;
+}
+
 export function formatBipolar999(v14) {
   const n = Math.round(((v14 - 8192) / 8191) * 500);
   if (Math.abs(n) <= 2) return ' 000';
@@ -107,9 +145,10 @@ export const PARAMETERS = [
   // ---------- VCO A (Core) ----------
   {
     key: 'freqA', name: 'Osc A Frequency', shortName: 'Freq A',
-    offset: 5, kind: 'u16', ccMsb: 8, ccLsb: 80, min: 0, max: MAX_14BIT, def: 4096,
-    type: 'slider', section: 'osc', group: 'vcoa', formatValue: formatDisplay999,
-    hint: 'Oscillator A pitch (follows Osc A Pot Mode in Deep Dive)',
+    offset: 5, kind: 'u16', ccMsb: 8, ccLsb: 80, min: 0, max: MAX_14BIT, def: 8192,
+    type: 'slider', section: 'osc', group: 'vcoa',
+    formatValue: (v, patch) => formatOscFreqValue(v, patch?.params?.oscAMode ?? 1),
+    hint: 'Oscillator A pitch (follows Osc A Pitch Mode in Deep Dive)',
   },
   {
     key: 'volA', name: 'Osc A Level', shortName: 'Level A',
@@ -140,8 +179,10 @@ export const PARAMETERS = [
   // ---------- VCO B (Core) ----------
   {
     key: 'freqB', name: 'Osc B Frequency', shortName: 'Freq B',
-    offset: 11, kind: 'u16', ccMsb: 11, ccLsb: 83, min: 0, max: MAX_14BIT, def: 4096,
-    type: 'slider', section: 'osc', group: 'vcob', formatValue: formatDisplay999,
+    offset: 11, kind: 'u16', ccMsb: 11, ccLsb: 83, min: 0, max: MAX_14BIT, def: 8192,
+    type: 'slider', section: 'osc', group: 'vcob',
+    formatValue: (v, patch) => formatOscFreqValue(v, patch?.params?.oscBMode ?? 1),
+    hint: 'Oscillator B pitch (follows Osc B Pitch Mode in Deep Dive)',
   },
   {
     key: 'fineB', name: 'Osc B Fine Tune', shortName: 'Fine B',
@@ -510,10 +551,10 @@ export function setParamValue(patch, param, rawVal) {
   return value;
 }
 
-export function formatParamValue(param, val) {
+export function formatParamValue(param, val, patch = null) {
   const p = typeof param === 'string' ? PARAM_BY_KEY.get(param) : param;
   if (!p) return String(val ?? '');
-  if (p.formatValue) return p.formatValue(val);
+  if (p.formatValue) return p.formatValue(val, patch);
   if (p.options) return p.options[val] ?? String(val);
   return String(val);
 }
@@ -560,8 +601,8 @@ export function createInitPatch(template = 'saw') {
   if (template === 'silent') {
     name = '/silent';
     Object.assign(params, {
-      freqA: 4096, volA: 0, pwA: 8192, sawA: 0, triA: 0, sqrA: 0,
-      freqB: 4096, fineB: 8192, volB: 0, pwB: 8192, sawB: 0, triB: 0, sqrB: 0, sync: 0,
+      freqA: 8192, volA: 0, pwA: 8192, sawA: 0, triA: 0, sqrA: 0,
+      freqB: 8192, fineB: 8192, volB: 0, pwB: 8192, sawB: 0, triB: 0, sqrB: 0, sync: 0,
       noise: 0, glide: 0, detune: 0, unison: 0,
       vcfCutoff: 0, vcfReso: 0, vcfEnvAmt: 8192, vcfKeyTrack: 0,
       vcfAttack: 0, vcfDecay: 0, vcfSustain: 0, vcfRelease: 0,
@@ -571,8 +612,8 @@ export function createInitPatch(template = 'saw') {
   } else if (template === 'saw') {
     name = '/saw';
     Object.assign(params, {
-      freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
-      freqB: 4096, fineB: 8192, volB: 0, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
+      freqA: 8192, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
+      freqB: 8192, fineB: 8192, volB: 0, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
       noise: 0, glide: 0, detune: 1638, unison: 0,
       vcfCutoff: 14745, vcfReso: 1200, vcfEnvAmt: 8192, vcfKeyTrack: 1,
       vcfAttack: 0, vcfDecay: 5200, vcfSustain: 9000, vcfRelease: 3600,
@@ -582,8 +623,8 @@ export function createInitPatch(template = 'saw') {
   } else if (template === 'brass') {
     name = '/brass';
     Object.assign(params, {
-      freqA: 4096, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
-      freqB: 4096, fineB: 8650, volB: 12400, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
+      freqA: 8192, volA: 13107, pwA: 8192, sawA: 1, triA: 0, sqrA: 0,
+      freqB: 8192, fineB: 8650, volB: 12400, pwB: 8192, sawB: 1, triB: 0, sqrB: 0, sync: 0,
       noise: 0, glide: 0, detune: 2200, unison: 0, voiceSpread: 1,
       vcfCutoff: 6400, vcfReso: 3400, vcfEnvAmt: 13200, vcfKeyTrack: 1,
       vcfAttack: 1450, vcfDecay: 6400, vcfSustain: 6200, vcfRelease: 4800,
@@ -594,8 +635,8 @@ export function createInitPatch(template = 'saw') {
   } else if (template === 'pad') {
     name = '/pad';
     Object.assign(params, {
-      freqA: 4096, volA: 11500, pwA: 6400, sawA: 1, triA: 0, sqrA: 1,
-      freqB: 4096, fineB: 8700, volB: 11500, pwB: 9600, sawB: 0, triB: 0, sqrB: 1, sync: 0,
+      freqA: 8192, volA: 11500, pwA: 6400, sawA: 1, triA: 0, sqrA: 1,
+      freqB: 8192, fineB: 8700, volB: 11500, pwB: 9600, sawB: 0, triB: 0, sqrB: 1, sync: 0,
       noise: 0, glide: 0, detune: 2800, unison: 0, voiceSpread: 1,
       lfoFreq: 2600, lfoAmt: 4200, lfoShape: 1, lfoTarget: 0, lfoDestPW: 1, lfoSpeed: 0,
       vcfCutoff: 5800, vcfReso: 2600, vcfEnvAmt: 11200, vcfKeyTrack: 1,

@@ -1,49 +1,61 @@
 # Web MIDI Editors
 
-Browser-based SysEx voice editors & patch-group librarians for hardware synthesizers — zero build step, zero installation, running straight in **Chrome** or **Edge** (Safari does not support Web MIDI).
+![Web MIDI: Chrome | Edge](https://img.shields.io/badge/Web_MIDI-Chrome_%7C_Edge-blue?logo=midi&logoColor=white)
 
-**[Open the Launcher →](https://distrakt.github.io/WebMidiEditors/)**
+These are completely free, open source, web browser synthesizer patch editors. It’s got a handful already… and more can be readily added (see below).
 
-Each editor puts the ~30–40 most musical "hero" controls right up top, hides the remaining hardware parameters in a collapsible **Deep Dive** drawer (100% single-patch coverage), and pairs live editing with a 16–20 slot **Patch Group** librarian (`.json` + `.syx` I/O, Compare A/B, Qwerty Play, and Follow Knobs where supported).
+## Why you will love it:
+- Zero install, access to all those tricky parameters in one go
+- Visually-friendly presentation
+- Seamless integration with librarian features, the best you’ve seen
+- Targeted towards synthesizer sound creation
+- Once you experience **Qwerty Play** you will demand it everywhere
 
-## Included Synthesizers
+- **Why you might not?**
+  - If your hobby is organizing a truly vast library of presets, other tools may serve better.
+  - In the mission of visual friendliness, we use abundant screen space.
 
-| Synthesizer | Editor | MIDI Implementation & Field Guide | Highlights |
-| :--- | :--- | :--- | :--- |
-| **Sequential Circuits MAX** *(Six-Trak compat)* | [Open Editor](https://distrakt.github.io/WebMidiEditors/Max/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/Max/maxMidiImplementation.html) | 35 params · 19-slot RAM group (80–98, #99 scratch) · auto `7EH` enable |
-| **Oberheim Matrix-1000** | [Open Editor](https://distrakt.github.io/WebMidiEditors/Matrix1000/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/Matrix1000/matrix1000MidiImplementation.html) | 96 params + 10-bus Mod Matrix · `0DH` Edit Buffer · `0AH` Bank Select |
-| **Behringer PRO-800** *(FW 1.4.4+)* | [Open Editor](https://distrakt.github.io/WebMidiEditors/Pro800/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/Pro800/pro800MidiImplementation.html) | 64 params · hardware-verified 11-bit CC slew · `D99` scratch · Follow Knobs |
-| **Waldorf Blofeld** | [Open Editor](https://distrakt.github.io/WebMidiEditors/Blofeld/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/Blofeld/blofeldMidiImplementation.html) | 208 params · 73 wavetables · 16-slot Mod Matrix & Arp · Dynamic FX · Follow Knobs |
-| **Kawai K4 / K4r** | [Open Editor](https://distrakt.github.io/WebMidiEditors/K4r/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/K4r/k4rMidiImplementation.html) | 142 params · 256 ROM waves · 2-Source Hero + 4-Source Deep Dive · `40H–43H` ACKs |
-| **Kawai XD-5** | [Open Editor](https://distrakt.github.io/WebMidiEditors/XD5/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/XD5/xd5MidiImplementation.html) | 94 Single params · 256 percussion/DC waves · Pitch Auto-Bend · `D-16` scratch · `40H–43H` ACKs |
-| **Behringer DeepMind 12** | [Open Editor](https://distrakt.github.io/WebMidiEditors/DeepMind12/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/DeepMind12/deepmind12MidiImplementation.html) | 242B program · 14-bit NRPN · 4-slot 35-FX rack (LCD order) · 32-step Seq · Follow Knobs |
-| **Roland JP-8000** | [Open Editor](https://distrakt.github.io/WebMidiEditors/JP8000/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/JP8000/jp8000MidiImplementation.html) | Super Saw + dynamic OSC 1 · 2-packet `DT1`/`RQ1` · Upper/Lower Temp · Vel & Ribbon Assign |
-| **Yamaha FB-01** | [Open Editor](https://distrakt.github.io/WebMidiEditors/FB01/) | [MIDI Spec](https://distrakt.github.io/WebMidiEditors/FB01/fb01MidiImplementation.html) | 4-op / 8-alg FM (YM2164) · 84 params · live SVG alg & FM envelopes · 96 RAM + 240 ROM · 8 Inst buffers |
+## Try it! ##
+**[Launcher for all editors →](https://distrakt.github.io/WebMidiEditors/)**
+- [Sequential Circuits MAX](https://distrakt.github.io/WebMidiEditors/Max/)
+- [Oberheim Matrix-1000](https://distrakt.github.io/WebMidiEditors/Matrix1000/)
+- [Behringer Pro-800](https://distrakt.github.io/WebMidiEditors/Pro800/)
+- [Behringer DeepMind 12](https://distrakt.github.io/WebMidiEditors/DeepMind12/)
+- [Waldorf Blofeld](https://distrakt.github.io/WebMidiEditors/Blofeld/)
+- [Kawai K4/K4r](https://distrakt.github.io/WebMidiEditors/K4r/)
+- [Kawai XD5](https://distrakt.github.io/WebMidiEditors/XD5/)
+- [Roland JP-8000](https://distrakt.github.io/WebMidiEditors/JP8000/)
 
-*(Tip: click any synth's red acronym badge `▾` on the launcher or editor header to jump between editors and MIDI Specs.)*
+## Introduction ##
+![](./images/screenshot1.jpg)
 
----
+The top banner lets you set the MIDI connections. The main 30 to 40 **Hero** controls are in the main window, all the rest are below in the  **Deep Dive** drawer. While you edit live, you can press A-Z and 0-9 on your computer keyboard to play notes polyphonically. (_So much nicer than a picture of a keyboard!_)
 
-## Fork & Add Your Own Synth (With AI)
+The left sidebar is a __Patch Group__ where you can work on 16-20 patches at a time, associated with a range of slots on the synth. That red dot in right column of dots in the screenshot says, “This patch was edited but not stashed to a slot yet.” It will always warn you before overwriting a slot, fear not. You can save one at a time, or the whole Group. The left column of dots shows which haven’t been updated to your disk file. You don’t have to use a file at all though.
 
-Feel free to fork this repo! All the shared UI chrome, Web MIDI plumbing, Compare A/B, Qwerty Play, Patch Group sidebar, and `.json`/`.syx` file I/O live in the synth-agnostic `common/` layer, and [AGENTS.md](./AGENTS.md) documents the architecture and conventions.
+## How To Add Your Synth (with ai)
 
-If you point your AI coding assistant at a fork of this project, it should be enough to say:
+This patch-editing framework has been lovingly crafted by a human who cares about the user experience. To this end, the codebase is rigorously constructed to separate each synth’s driver code from the application’s editor UI and framework. As a result, it is ideally set up for your ai to add your synth.
 
-> *"Read `AGENTS.md`, then here is the MIDI implementation manual for `<Your Synth>` — please build a new editor and MIDI Spec page for it."*
+Here’s how. Get the MIDI reference for your synth, usually an old scanned PDF. Download or fork this repo, and put it on a local directory. Serve it locally. O Mac terminal,  _./run.sh_ will do it. Or _python3 -m http.server 8000_ in your shell of choice.
 
-**What to expect:** An AI can usually build **90–95% of a complete, playable editor in one shot** straight from the manual PDF using the existing editors as protocol templates. Then spend 10 minutes poking your real hardware — almost every synth manual has a typo or two (like reversed mute bits, undocumented firmware effects, or an off-by-two SysEx length) that takes seconds to fix once you hear the synth respond.
+And tell your ai this:
 
-(Although subtle combined math and timing quirks like we found on Pro-800 can take a little longer...)
+~~~
+In the root of the directory read AGENTS.md. 
+I've just uploaded the PDF for a new synth. 
+Please follow all the rules and implement this new synth.
+~~~
 
-### Running Locally
+It will do a first pass that probably works 90%! The first thing to do is open the new editor page, set the MIDI in/out, and move a slider or two. Then, run the Hardware Self-Test.
 
-No build step required — just serve the repo root over HTTP:
+![](./images/selfTestMenu.jpg)
+ 
+This generates a complete report of its responses to parameter changes and loads and stores. Errors are usually the result of typos in the synth manual, and sometimes firmware bugs that you may be the first to uncover.
 
-```bash
-python3 -m http.server 8000
-# then open http://localhost:8000/ in Chrome or Edge
-```
+Click **Copy Report** and paste it back to your ai, it will do the rest. After that you can, optionally_ debate with it about screen layout and custom UI elements and all that fun stuff! 
+
+![](./images/selfTestRpt.jpg)
 
 ---
 

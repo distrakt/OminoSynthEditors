@@ -49,7 +49,7 @@ export const AUDIBLE_CONTOURS = [
 
 export class SelfTestAbort extends Error {
   constructor() {
-    super('Self-test aborted');
+    super('Self-test stopped');
     this.name = 'SelfTestAbort';
   }
 }
@@ -183,6 +183,21 @@ export function planBatches(
   return batches;
 }
 
+/** Detect the wire transport kind ('SysEx' | 'NRPN' | 'CC' | 'MIDI') from transmitted frames. */
+export function classifyWireTransport(messages) {
+  if (!messages) return null;
+  const list = Array.isArray(messages) ? messages : [messages];
+  const frames = list.filter((m) => m && m.length > 0);
+  if (frames.length === 0) return null;
+  if (frames.some((m) => m[0] === 0xf0)) return 'SysEx';
+  const ccs = frames
+    .filter((m) => (m[0] & 0xf0) === 0xb0 && m.length >= 3)
+    .map((m) => m[1] & 0x7f);
+  if (ccs.length >= 3 && ccs.includes(99) && ccs.includes(98)) return 'NRPN';
+  if (ccs.length > 0) return 'CC';
+  return 'MIDI';
+}
+
 /** PASS / LOST / QUANT / FAIL for one written value. */
 export function classifyResult({ wrote, read, before, min, max }) {
   if (sameValue(read, wrote)) return 'PASS';
@@ -235,6 +250,14 @@ export function noteSequence() {
 export function pickTestSlots(memory, count = 2) {
   const users = (memory?.userSlots || []).filter((s) => s.kind === 'user');
   return users.slice(-count).map((slot) => ({ slot, addr: memory.toAddr(slot), code: slot.code }));
+}
+
+/** Pick the first read-only ROM slot (if this synth has ROM) for a safe read check. */
+export function pickRomTestSlot(memory) {
+  const roms = (memory?.romSlots || []).filter((s) => s.kind === 'rom');
+  if (roms.length === 0) return null;
+  const slot = roms[0];
+  return { slot, addr: memory.toAddr(slot), code: slot.code };
 }
 
 /** Deterministic PRNG (mulberry32) so a failing run is reproducible. */
@@ -339,6 +362,7 @@ export function createSelfTestRunner(env) {
     const slotPoints = countBatchPoints(slotBatches);
     const liveWrites = live.reduce((n, u) => n + testValues(u.param).length * 2, 0);
     const slots = env.canStoreSlots ? pickTestSlots(env.memory) : [];
+    const romSlot = pickRomTestSlot(env.memory);
     const doSlots = Boolean(options.roundTrip) && slots.length > 0;
 
     let scratchWrites = 0;
@@ -347,8 +371,8 @@ export function createSelfTestRunner(env) {
     let slotFetches = 0;
     let seconds = 0;
     if (options.roundTrip && env.canReadScratch) {
-      scratchWrites += liveWrites;
-      scratchFetches += scratchPoints + 2; // +2 initial stability reads
+      scratchWrites += liveWrites + MAX_PROBE_POINTS;
+      scratchFetches += scratchPoints + 2 + MAX_PROBE_POINTS; // +2 initial stability reads + 4 staggered SysEx passes
     }
     if (doSlots) {
       const hasSecond = slots.length > 1 ? 1 : 0;
@@ -356,6 +380,9 @@ export function createSelfTestRunner(env) {
       slotStores += 1 + slotPoints + hasSecond + slots.length;
       // backup reads + baseline Init read + batch reads + optional slot 2 read + restore verify reads
       slotFetches += slots.length + 1 + slotPoints + hasSecond + slots.length;
+    }
+    if (options.roundTrip && romSlot) {
+      slotFetches += 1;
     }
     if (options.wholePatch && env.canReadScratch) {
       scratchWrites += live.length + 2;
@@ -415,6 +442,24 @@ export function createSelfTestRunner(env) {
       volatile: new Set(),
       progressNoteIdx: 0,
       lastProgressNoteAt: 0,
+    };
+
+    const V = {
+      live: [],
+      dumpOnly: [],
+      liveTransports: new Set(),
+      scratchResults: null,
+      scratchEarlyFail: false,
+      scratchSysex: null,
+      slotCode: null,
+      slotResults: null,
+      slotReadFailedCode: null,
+      slotRandom: null,
+      patchName: null,
+      romRead: null,
+      whole: null,
+      audible: null,
+      restoreText: '',
     };
 
     const knownQuirks = Array.isArray(env.knownQuirks) ? env.knownQuirks : [];
@@ -548,6 +593,8 @@ export function createSelfTestRunner(env) {
         env.midi.encodeParamMessages(env.encodeCtx, patchObj, p)
       );
       if (!messages) return false;
+      const kind = classifyWireTransport(messages);
+      if (kind) V.liveTransports.add(kind);
       if (!env.send(messages, description || desc || label(p))) {
         throw new Error('MIDI output lost (To Synth port is not available)');
       }
@@ -818,6 +865,7 @@ export function createSelfTestRunner(env) {
       const title = '[1] PARAM ROUND-TRIP (scratch)';
       const idx = add(`${pad(title, 38)}running…`);
       const results = makeResults();
+      V.scratchResults = results;
       const xpassNotes = new Map();
       const trackXpass = (row) => {
         if (row.cls !== 'PASS') return;
@@ -841,8 +889,10 @@ export function createSelfTestRunner(env) {
         const ref2 = ref ? await readScratchRetry('scratch patch (stability check)') : null;
         if (!ref || !ref2) {
           earlyFail = true;
+          V.scratchEarlyFail = true;
           S.failures++;
-          set(idx, pad(title, 38) + 'FAIL  no reply reading the scratch patch (check From Synth port)');
+          S.hasFailure = true;
+          set(idx, pad(title, 38) + 'FAIL  SysEx read failed (no reply reading Edit Buffer)');
           return;
         }
         volatileFilter(ref, ref2);
@@ -853,10 +903,11 @@ export function createSelfTestRunner(env) {
         for (let vi = 0; vi < MAX_PROBE_POINTS; vi++) {
           for (const batch of batches) {
             const entries = [];
-            for (const u of batch) {
+            for (let bi = 0; bi < batch.length; bi++) {
+              const u = batch[bi];
               const vals = testValues(u.param);
               if (vi >= vals.length) continue;
-              entries.push({ u, val: vals[vi] });
+              entries.push({ u, val: vals[(vi + bi) % vals.length] });
             }
             if (entries.length === 0) continue;
             const out = await pointScratch(entries, ref);
@@ -925,7 +976,80 @@ export function createSelfTestRunner(env) {
       }
     }
 
-    // ---------- [1b] user-slot round-trip
+    // ---------- [1b] 4-pass staggered full-patch SysEx round-trip on scratch
+    async function sectionScratchSysEx() {
+      const title = '[1b] SYSEX FULL PATCH (scratch)';
+      const idx = add(`${pad(title, 38)}running…`);
+      const init = patchApi.createDefault();
+      const failsById = new Map();
+      let passesDone = 0;
+      let noReply = false;
+      for (let pass = 0; pass < MAX_PROBE_POINTS; pass++) {
+        const work = patchApi.clone(init);
+        const tested = [];
+        for (let pi = 0; pi < list.length; pi++) {
+          const def = list[pi];
+          const id = getId(def);
+          const d = paramDomain(def);
+          if (!d || paramTransport(def) === 'none' || S.volatile.has(String(id))) continue;
+          if (typeof def.isActive === 'function' && !def.isActive(work)) continue;
+          const vals = testValues(def);
+          const v = vals[(pass + pi) % vals.length];
+          setSafe(work, id, v);
+          tested.push({ def, id, wireKey: def.wireKey ?? String(id) });
+        }
+        env.show?.(work);
+        say(`Sending staggered full-patch SysEx pass ${pass + 1}/${MAX_PROBE_POINTS} to scratch`);
+        await env.writeScratch(work);
+        await sleep(timing.settleMs * 2);
+        const read = await readScratchRetry(`scratch SysEx pass ${pass + 1}/${MAX_PROBE_POINTS}`);
+        if (!read) {
+          noReply = true;
+          break;
+        }
+        passesDone++;
+        for (const t of tested) {
+          if (typeof t.def.isActive === 'function' && !t.def.isActive(work)) continue;
+          const wrote = valueOf(work, t.id);
+          const got = valueOf(read, t.id);
+          if (!sameValue(wrote, got)) {
+            const q = findKnownQuirk('scratch', { param: t.def, id: t.id, wireKey: t.wireKey }, wrote, got);
+            if (!q && !failsById.has(String(t.id))) {
+              failsById.set(String(t.id), { p: t.def, wrote, read: got });
+            }
+          }
+        }
+        await maybePlayProgressNote();
+      }
+      if (noReply) {
+        S.failures++;
+        V.scratchSysex = { passes: passesDone, total: MAX_PROBE_POINTS, passed: false, noReply: true, failCount: 1 };
+        set(idx, `${pad(title, 38)}FAIL  no reply reading back (pass ${passesDone + 1}/${MAX_PROBE_POINTS})`);
+        return;
+      }
+      const failList = [...failsById.values()];
+      S.failures += failList.length;
+      V.scratchSysex = {
+        passes: passesDone,
+        total: MAX_PROBE_POINTS,
+        passed: failList.length === 0,
+        noReply: false,
+        failCount: failList.length,
+      };
+      set(
+        idx,
+        pad(title, 38) +
+          (failList.length
+            ? `FAIL ${failList.length} params differ across ${passesDone} passes`
+            : `PASS ${passesDone}/${MAX_PROBE_POINTS} staggered passes (all params match)`)
+      );
+      flushDetail(
+        failList.map((d) => `    FAIL    ${pad(label(d.p), 24)} wrote ${d.wrote}  read ${d.read}`),
+        30
+      );
+    }
+
+    // ---------- [2] user-slot round-trip
     async function pointSlot(entries, slot, init, baselineRef) {
       const work = patchApi.clone(init);
       for (const e of entries) {
@@ -981,6 +1105,8 @@ export function createSelfTestRunner(env) {
         (baseOk && (await readSlotRetry(slot.addr, slot.code, { postStore: true }))) || init;
 
       const results = makeResults();
+      V.slotCode = slot.code;
+      V.slotResults = results;
       const notes = [];
       const xpassNotes = new Map();
       const trackXpass = (row) => {
@@ -1004,10 +1130,11 @@ export function createSelfTestRunner(env) {
         for (let vi = 0; vi < MAX_PROBE_POINTS; vi++) {
           for (const batch of batches) {
             const entries = [];
-            for (const u of batch) {
+            for (let bi = 0; bi < batch.length; bi++) {
+              const u = batch[bi];
               const vals = testValues(u.param);
               if (vi >= vals.length) continue;
-              entries.push({ u, val: vals[vi] });
+              entries.push({ u, val: vals[(vi + bi) % vals.length] });
             }
             if (entries.length === 0) continue;
             const out = await pointSlot(entries, slot, init, baselineRef);
@@ -1079,10 +1206,27 @@ export function createSelfTestRunner(env) {
       return p;
     }
 
+    const getPatchName = (p) =>
+      String((typeof patchApi.getName === 'function' ? patchApi.getName(p) : p?.name) || '').trim();
+
     async function sectionSlotRandom(slot) {
       const title = `[2b] RANDOM FULL PATCH (slot ${slot.code})`;
       const idx = add(`${title}              running…`);
       const rand = makeRandomPatch(0x2b2b);
+      const hasHwName =
+        patchApi.hasHardwareName !== false && typeof patchApi.setName === 'function';
+      let expectedName = '';
+      if (hasHwName) {
+        const candidate = patchApi.normalizeHardwareName
+          ? patchApi.normalizeHardwareName('SelfTest 09')
+          : 'SelfTest 09';
+        try {
+          patchApi.setName(rand, candidate);
+          expectedName = getPatchName(rand);
+        } catch {
+          expectedName = '';
+        }
+      }
       env.show?.(rand);
       const ok = await storeSlotTimed(slot.addr, rand);
       tick(`Stored a random patch to slot ${slot.code}`);
@@ -1090,13 +1234,53 @@ export function createSelfTestRunner(env) {
       const read = ok ? await readSlotRetry(slot.addr, slot.code, { postStore: true }) : null;
       if (!read) {
         S.failures++;
+        V.slotRandom = { code: slot.code, passed: false, noReply: true, failCount: 1 };
         set(idx, pad(title, 38) + 'FAIL  no reply reading the slot');
         return;
       }
       const diffs = diffParams(rand, read);
-      S.failures += diffs.length;
-      set(idx, pad(title, 38) + (diffs.length ? `FAIL ${diffs.length} params differ` : 'PASS all params match'));
-      flushDetail(diffs.map((d) => `    FAIL    ${pad(label(d.p), 24)} wrote ${d.a}  read ${d.b}`), 30);
+      const gotName = getPatchName(read);
+      let nameFailed = false;
+      if (hasHwName && expectedName) {
+        nameFailed = gotName !== expectedName;
+        V.patchName = { supported: true, ok: !nameFailed, wrote: expectedName, read: gotName };
+      } else {
+        V.patchName = { supported: false, ok: true, wrote: '', read: gotName };
+      }
+      const totalFails = diffs.length + (nameFailed ? 1 : 0);
+      S.failures += totalFails;
+      V.slotRandom = { code: slot.code, passed: totalFails === 0, noReply: false, failCount: totalFails };
+      const statusText =
+        totalFails === 0
+          ? hasHwName && expectedName
+            ? 'PASS all params + name match'
+            : 'PASS all params match'
+          : diffs.length && nameFailed
+            ? `FAIL ${diffs.length} params + name differ`
+            : nameFailed
+              ? 'FAIL patch name differs'
+              : `FAIL ${diffs.length} params differ`;
+      set(idx, pad(title, 38) + statusText);
+      const detailLines = diffs.map((d) => `    FAIL    ${pad(label(d.p), 24)} wrote ${d.a}  read ${d.b}`);
+      if (nameFailed) {
+        detailLines.unshift(`    FAIL    ${pad('Patch Name', 24)} wrote "${expectedName}"  read "${gotName}"`);
+      }
+      flushDetail(detailLines, 30);
+    }
+
+    async function sectionRomRead(romSlot) {
+      const title = `[2c] ROM SLOT READ (${romSlot.code})`;
+      const idx = add(`${pad(title, 38)}running…`);
+      const read = await readSlotRetry(romSlot.addr, romSlot.code);
+      if (!read) {
+        S.failures++;
+        V.romRead = { code: romSlot.code, ok: false, name: '' };
+        set(idx, `${pad(title, 38)}FAIL  no reply reading ROM slot`);
+        return;
+      }
+      const gotName = getPatchName(read);
+      V.romRead = { code: romSlot.code, ok: true, name: gotName };
+      set(idx, `${pad(title, 38)}PASS read cleanly${gotName ? ` ("${gotName}")` : ''}`);
     }
 
     // ---------- [3] whole patch vs individual params
@@ -1173,6 +1357,7 @@ export function createSelfTestRunner(env) {
       const RB = await readScratchRetry('scratch patch (param by param)');
       if (!RA || !RB) {
         S.failures++;
+        V.whole = { ok: false, noReply: true };
         set(idx, pad(title, 38) + 'FAIL  no reply reading back');
         return;
       }
@@ -1190,6 +1375,15 @@ export function createSelfTestRunner(env) {
       }
       const failCount = diffs.length + (aVsExpected ? 1 : 0);
       S.failures += failCount;
+      V.whole = {
+        ok: failCount === 0 && byteDiffs.length === 0,
+        noReply: false,
+        paramDiffs: diffs.length,
+        byteDiffs: byteDiffs.length,
+        maskedBytes: mask.size,
+        bytesCompared: Boolean(bytesA && bytesB),
+        aVsExpected,
+      };
       set(
         idx,
         pad(title, 38) +
@@ -1249,6 +1443,7 @@ export function createSelfTestRunner(env) {
       const sweepNote = cut
         ? `sweep: ${label(cut.param)}${res ? ` + ${label(res.param)}` : ''}`
         : 'no cutoff-like param found; sweep skipped';
+      V.audible = { played, sweepNote };
       set(idx, `${pad(title, 38)}${played} notes played   (user to confirm by ear)`);
       add(`    ${sweepNote}`);
     }
@@ -1271,8 +1466,11 @@ export function createSelfTestRunner(env) {
     add(`Port out: ${env.info?.portOut || '-'}  Port in: ${env.info?.portIn || '-'}`);
 
     const { live, dumpOnly, other } = groupParams();
+    V.live = live;
+    V.dumpOnly = dumpOnly;
     const nolive = dumpOnly.length + other.length;
     const slots = opts.roundTrip && env.canStoreSlots ? pickTestSlots(env.memory) : [];
+    const romSlot = opts.roundTrip ? pickRomTestSlot(env.memory) : null;
     const backups = new Map();
     let aborted = false;
     let fatal = null;
@@ -1289,18 +1487,24 @@ export function createSelfTestRunner(env) {
         say('Backing up the test slots');
         for (const s of slots) {
           const orig = await readSlotRetry(s.addr, s.code);
-          if (orig) backups.set(s.code, { slot: s, patch: orig });
-          else if (!opts.allowUnreadableSlots) {
-            throw new Error(
-              `could not read slot ${s.code} to back it up. Nothing was overwritten. ` +
-                'If the slot is empty, re-run with "Allow overwriting slots that cannot be read".'
-            );
+          if (orig) {
+            backups.set(s.code, { slot: s, patch: orig });
           } else {
-            backups.set(s.code, { slot: s, patch: null });
+            V.slotReadFailedCode = s.code;
+            break;
           }
         }
-        add(`Slots used: ${slots.map((s) => s.code).join(', ')}   Backup: ${[...backups.values()].filter((b) => b.patch).length}/${slots.length} read`);
-        restoreLine = add('Restore: pending');
+        if (V.slotReadFailedCode) {
+          S.failures++;
+          S.hasFailure = true;
+          backups.clear();
+          add(
+            `Slots used: ${slots.map((s) => s.code).join(', ')}   Backup: FAIL (SysEx read failed on ${V.slotReadFailedCode} — nothing overwritten)`
+          );
+        } else {
+          add(`Slots used: ${slots.map((s) => s.code).join(', ')}   Backup: ${backups.size}/${slots.length} read`);
+          restoreLine = add('Restore: pending');
+        }
       } else if (opts.roundTrip) {
         add('NOTE: no storable user slots; slot round-trip skipped.');
       }
@@ -1308,13 +1512,30 @@ export function createSelfTestRunner(env) {
 
       if (opts.roundTrip && env.canReadScratch) {
         await sectionScratch(live, nolive);
+        if (!V.scratchEarlyFail) {
+          await sectionScratchSysEx();
+        }
       }
       if (opts.roundTrip && slots.length) {
-        await sectionSlot(live, nolive, slots[0]);
-        if (slots[1]) await sectionSlotRandom(slots[1]);
+        if (V.slotReadFailedCode) {
+          add(
+            pad(`[2] PARAM ROUND-TRIP (slot ${slots[0].code})`, 38) +
+              `FAIL  SysEx read failed on backup (${V.slotReadFailedCode}) — slot tests skipped`
+          );
+        } else {
+          await sectionSlot(live, nolive, slots[0]);
+          if (slots[1]) await sectionSlotRandom(slots[1]);
+          if (romSlot) await sectionRomRead(romSlot);
+        }
+      } else if (opts.roundTrip && romSlot) {
+        await sectionRomRead(romSlot);
       }
       if (opts.wholePatch && env.canReadScratch) {
-        await sectionWhole(live, dumpOnly);
+        if (V.scratchEarlyFail) {
+          add(pad('[3] WHOLE PATCH vs PARAMS', 38) + 'SKIP  SysEx read failed on Edit Buffer');
+        } else {
+          await sectionWhole(live, dumpOnly);
+        }
       }
       if (opts.audible) {
         await sectionAudible(findSweepParams(list, getId));
@@ -1323,7 +1544,7 @@ export function createSelfTestRunner(env) {
       if (e instanceof SelfTestAbort) {
         aborted = true;
         add('');
-        add('ABORTED by user.');
+        add('STOPPED by user.');
       } else {
         fatal = e;
         S.failures++;
@@ -1378,7 +1599,8 @@ export function createSelfTestRunner(env) {
           }
         }
         if (restoreFailed) S.failures++;
-        if (restoreLine >= 0) set(restoreLine, `Restore: ${results.join('  ')}`);
+        V.restoreText = results.join('  ');
+        if (restoreLine >= 0) set(restoreLine, `Restore: ${V.restoreText}`);
       }
     }
 
@@ -1411,16 +1633,268 @@ export function createSelfTestRunner(env) {
       ? ` (${S.knownCount} known hardware quirk${S.knownCount === 1 ? '' : 's'})`
       : '';
     const summary = aborted
-      ? `SUMMARY: aborted, ${S.failures} failure${S.failures === 1 ? '' : 's'} so far${knownNote}`
+      ? `SUMMARY: stopped, ${S.failures} failure${S.failures === 1 ? '' : 's'} so far${knownNote}`
       : `SUMMARY: ${S.failures} failure${S.failures === 1 ? '' : 's'}${knownNote}${restoreFailed ? '  (RESTORE FAILED: back up and check the slots!)' : ''}`;
     add(summary);
+    const compactText = lines.join('\n');
+
+    function buildVerboseAppendix() {
+      const out = [''];
+      const wireUnits = new Set(V.live.map((u) => u.wireKey)).size;
+      const countStatus = (resMap) => {
+        if (!resMap) return null;
+        const c = { PASS: 0, KNOWN: 0, QUANT: 0, COUPLED: 0, LOST: 0, FAIL: 0 };
+        for (const r of resMap.values()) {
+          const k = r.cls === 'NOREPLY' ? 'FAIL' : r.cls;
+          c[k] = (c[k] || 0) + 1;
+        }
+        return c;
+      };
+      const sc = countStatus(V.scratchResults);
+      const sl = countStatus(V.slotResults);
+
+      out.push('VERIFIED CAPABILITIES');
+      if (!env.canReadScratch) {
+        out.push('  Edit buffer read/write:  not supported by this synth (skipped)');
+      } else if (V.scratchEarlyFail) {
+        out.push('  Edit buffer read/write:  FAIL (SysEx read failed)');
+      } else if (sc) {
+        const syxOk = !V.scratchSysex || V.scratchSysex.passed;
+        const okTag =
+          sc.FAIL === 0 && sc.LOST === 0 && syxOk
+            ? 'OK'
+            : `ISSUES (${sc.FAIL + (V.scratchSysex?.failCount || 0)} fail, ${sc.LOST} lost)`;
+        const syxNote = V.scratchSysex
+          ? `${V.scratchSysex.passes}/${V.scratchSysex.total} staggered full-patch SysEx passes + read-back`
+          : 'whole-patch write + read-back';
+        out.push(`  Edit buffer read/write:  ${okTag} (${syxNote})`);
+      } else {
+        out.push('  Edit buffer read/write:  not run');
+      }
+
+      if (sc) {
+        const extra = [];
+        if (sc.KNOWN) extra.push(`${sc.KNOWN} known`);
+        if (sc.QUANT) extra.push(`${sc.QUANT} quant`);
+        if (sc.COUPLED) extra.push(`${sc.COUPLED} coupled`);
+        if (sc.LOST) extra.push(`${sc.LOST} lost`);
+        if (sc.FAIL) extra.push(`${sc.FAIL} fail`);
+        const suffix = extra.length ? ` · ${extra.join(', ')}` : '';
+        out.push(
+          `  Live param edits:        ${sc.FAIL === 0 && sc.LOST === 0 ? 'OK' : 'ISSUES'} (${V.live.length} params across ${wireUnits} wire units · 4-pt bit probes${suffix})`
+        );
+      }
+
+      if (V.slotReadFailedCode) {
+        out.push(
+          `  User slot store/read:    FAIL (SysEx read failed on backup ${V.slotReadFailedCode} — nothing overwritten)`
+        );
+      } else if (sl) {
+        const slotCodes = slots.map((s) => s.code).join(', ');
+        const extra = [];
+        if (sl.KNOWN) extra.push(`${sl.KNOWN} known`);
+        if (sl.QUANT) extra.push(`${sl.QUANT} quant`);
+        if (sl.LOST) extra.push(`${sl.LOST} lost`);
+        if (sl.FAIL) extra.push(`${sl.FAIL} fail`);
+        if (V.slotRandom && !V.slotRandom.passed) extra.push('random-patch fail');
+        const okTag = sl.FAIL === 0 && sl.LOST === 0 && (!V.slotRandom || V.slotRandom.passed) ? 'OK' : 'ISSUES';
+        const suffix = extra.length ? ` (${extra.join(', ')})` : '';
+        out.push(
+          `  User slot store/read:    ${okTag} (${slotCodes}${suffix}${V.restoreText ? ` · restore: ${V.restoreText}` : ''})`
+        );
+      } else if (slots.length === 0 && opts.roundTrip) {
+        out.push('  User slot store/read:    not supported / skipped');
+      }
+
+      if (V.romRead) {
+        out.push(
+          `  ROM slot read:           ${V.romRead.ok ? 'OK' : 'FAIL'} (${V.romRead.code}${V.romRead.name ? ` "${V.romRead.name}"` : ''})`
+        );
+      }
+
+      if (V.patchName) {
+        if (V.patchName.supported) {
+          out.push(
+            `  Hardware patch names:    ${V.patchName.ok ? `OK ("${V.patchName.wrote}" round-trip exact)` : `FAIL (wrote "${V.patchName.wrote}", read "${V.patchName.read}")`}`
+          );
+        } else {
+          out.push(
+            `  Hardware patch names:    none on hardware${V.patchName.read ? ` (synth returned "${V.patchName.read}")` : ' (skipped)'}`
+          );
+        }
+      }
+
+      if (V.whole) {
+        if (V.whole.noReply) {
+          out.push('  Whole-patch vs params:   FAIL (no reply)');
+        } else {
+          const byteNote = V.whole.bytesCompared
+            ? `, ${V.whole.byteDiffs} unmasked byte diffs (${V.whole.maskedBytes} masked)`
+            : '';
+          out.push(
+            `  Whole-patch vs params:   ${V.whole.ok ? 'OK' : 'FAIL'} (${V.whole.paramDiffs} param diffs${byteNote})`
+          );
+        }
+      }
+
+      if (V.dumpOnly.length === 0) {
+        out.push('  Dump-only params:        none');
+      } else {
+        const names = V.dumpOnly.slice(0, 6).map((p) => label(p)).join(', ');
+        const more = V.dumpOnly.length > 6 ? ` (+${V.dumpOnly.length - 6} more)` : '';
+        out.push(`  Dump-only params:        ${V.dumpOnly.length} (${names}${more} — whole-patch only)`);
+      }
+
+      if (V.audible) {
+        out.push(`  Audible test sequence:   ${V.audible.played} notes played (${V.audible.sweepNote})`);
+      }
+
+      out.push(
+        `  Pacing used:             param ${timing.paramDelayMs} ms · settle ${timing.settleMs} ms · store ${timing.storeSettleMs} ms · fetch gap ${timing.fetchGapMs} ms · ${S.fetchRetries} retries`
+      );
+
+      if (V.scratchResults || V.slotResults || V.scratchEarlyFail || V.slotReadFailedCode) {
+        const hasScData = Boolean(V.scratchResults && V.scratchResults.size > 0);
+        const hasSlData = Boolean(V.slotResults && V.slotResults.size > 0);
+        const hasSc = hasScData || V.scratchEarlyFail;
+        const hasSl = hasSlData || Boolean(V.slotReadFailedCode);
+        const txLabel = V.liveTransports.size ? [...V.liveTransports].join(' + ') : 'live param';
+        out.push('');
+        out.push(`TESTED PARAMETERS (${V.live.length} live, ${V.dumpOnly.length} dump-only)`);
+        if (hasSc) {
+          out.push(
+            V.scratchEarlyFail
+              ? '  SCRATCH: SysEx read failed (skipped)'
+              : `  SCRATCH: set via individual live ${txLabel}, retrieved via Edit Buffer SysEx`
+          );
+        }
+        if (hasSl) {
+          out.push(
+            V.slotReadFailedCode
+              ? `  SLOT:    SysEx read failed on backup (${V.slotReadFailedCode}) — skipped`
+              : `  SLOT:    set via full-patch SysEx to ${V.slotCode}, retrieved via slot SysEx request`
+          );
+        }
+        out.push('');
+        const colHdr =
+          (hasSc ? `${pad('SCRATCH', 8)} ` : '') +
+          (hasSl ? `${pad('SLOT', 8)} ` : '') +
+          `${pad('PARAM', 28)} ${pad('RANGE', 10)} PROBES`;
+        out.push(`  ${colHdr}`);
+
+        const formatRowProbes = (u, rSc, rSl) => {
+          if (!rSc && !rSl) return '-';
+          const vals = testValues(u.param);
+          const byVal = (rec) => {
+            const m = new Map();
+            if (!rec) return m;
+            for (const row of rec.rows) m.set(row.wrote, row);
+            return m;
+          };
+          const mSc = byVal(rSc);
+          const mSl = byVal(rSl);
+          const notes = [];
+          const tokens = vals.map((v) => {
+            const a = mSc.get(v);
+            const b = mSl.get(v);
+            const aDiff = a && !sameValue(a.read, a.wrote);
+            const bDiff = b && !sameValue(b.read, b.wrote);
+            if (!a && !b) return `${v}?`;
+            if (!aDiff && !bDiff) return String(v);
+            if (aDiff && !bDiff) return `${v}→${a.read}`;
+            if (!aDiff && bDiff) return `${v}→${b.read}`;
+            if (sameValue(a.read, b.read)) return `${v}→${a.read}`;
+            return `${v}→${a.read}/${b.read}`;
+          });
+          const addReason = (prefix, rec) => {
+            if (!rec) return;
+            for (const row of rec.rows) {
+              if (row.cls === 'KNOWN' && row.reason) {
+                const tag = `${prefix}${row.reason}`;
+                if (!notes.includes(tag)) notes.push(tag);
+              } else if (row.cross?.length) {
+                const tag = `${prefix}also changed: ${row.cross.slice(0, 2).map((x) => `${label(x.p)} ${x.a}→${x.b}`).join(', ')}`;
+                if (!notes.includes(tag)) notes.push(tag);
+              }
+            }
+          };
+          const bothData = hasScData && hasSlData;
+          const scOk = rSc?.cls === 'PASS';
+          const slOk = rSl?.cls === 'PASS';
+          if (bothData && scOk && rSl && !slOk) notes.push('scratch: ok');
+          addReason(bothData ? 'scratch: ' : '', rSc);
+          addReason(bothData ? 'slot: ' : '', rSl);
+          if (bothData && slOk && rSc && !scOk) notes.push('slot: ok');
+          return tokens.join(', ') + (notes.length ? `  [${notes.join('; ')}]` : '');
+        };
+
+        for (const u of V.live) {
+          const idKey = String(u.id);
+          const rSc = V.scratchResults?.get(idKey) || null;
+          const rSl = V.slotResults?.get(idKey) || null;
+          const d = paramDomain(u.param);
+          const rangeStr = d ? `${d[0]}..${d[1]}` : '-';
+          const scTxt = V.scratchEarlyFail ? 'X' : rSc ? (rSc.cls === 'NOREPLY' ? 'FAIL' : rSc.cls) : '-';
+          const slTxt = V.slotReadFailedCode ? 'X' : rSl ? (rSl.cls === 'NOREPLY' ? 'FAIL' : rSl.cls) : '-';
+          const probes = formatRowProbes(u, rSc, rSl);
+          const line =
+            (hasSc ? `${pad(scTxt, 8)} ` : '') +
+            (hasSl ? `${pad(slTxt, 8)} ` : '') +
+            `${pad(label(u.param), 28)} ${pad(rangeStr, 10)} ${probes}`;
+          out.push(`  ${line}`);
+        }
+
+        for (const p of V.dumpOnly) {
+          const d = paramDomain(p);
+          const rangeStr = d ? `${d[0]}..${d[1]}` : '-';
+          const line =
+            (hasSc ? `${pad(V.scratchEarlyFail ? 'X' : 'DUMP', 8)} ` : '') +
+            (hasSl ? `${pad(V.slotReadFailedCode ? 'X' : 'DUMP', 8)} ` : '') +
+            `${pad(label(p), 28)} ${pad(rangeStr, 10)} whole-patch only`;
+          out.push(`  ${line}`);
+        }
+      }
+
+      const testedAny = Boolean(V.scratchResults?.size || V.slotResults?.size);
+      let passParams = 0;
+      if (testedAny) {
+        for (const u of V.live) {
+          const idKey = String(u.id);
+          const rSc = V.scratchResults?.get(idKey);
+          const rSl = V.slotResults?.get(idKey);
+          if ((rSc || rSl) && (!rSc || rSc.cls === 'PASS') && (!rSl || rSl.cls === 'PASS')) {
+            passParams++;
+          }
+        }
+      }
+      const footerParts = [stamp, env.synthName, `${elapsedSec}s`];
+      if (testedAny) footerParts.push(`${passParams} PASS`);
+      if (S.knownCount > 0) footerParts.push(`${S.knownCount} KNOWN`);
+      footerParts.push(`${S.failures} FAIL`);
+      if (aborted) footerParts.push('STOPPED');
+      out.push('-----');
+      out.push(footerParts.join(' '));
+
+      return out.join('\n');
+    }
+
+    let cachedVerboseAppendix = null;
+    function formatReport({ verbose = true } = {}) {
+      if (!verbose) return compactText;
+      if (cachedVerboseAppendix === null) cachedVerboseAppendix = buildVerboseAppendix();
+      return `${compactText}\n${cachedVerboseAppendix}`;
+    }
+
+    const finalText = formatReport({ verbose: opts.verbose !== false });
+    hooks.onReport?.(finalText);
     hooks.onProgress?.({
       fraction: 1,
-      text: aborted ? 'Aborted' : fatal ? 'Stopped' : 'Done',
+      text: aborted || fatal ? 'Stopped' : 'Done',
       hasFailure: S.hasFailure || S.failures > 0,
     });
     return {
-      text: lines.join('\n'),
+      text: finalText,
+      formatReport,
       failures: S.failures,
       knownCount: S.knownCount,
       aborted,

@@ -126,7 +126,7 @@ function sendParamLiveNow(ctx, key, value, { forceFull = false } = {}) {
       return;
     }
 
-    const labelVal = formatParamValue(p, value);
+    const labelVal = formatParamValue(p, value, ctx.state.patch);
     const needMsb =
       forceFull || !prev || prev.top4 !== pair.top4 || pair.exactMax || prev.exactMax;
 
@@ -164,7 +164,7 @@ function sendParamLiveNow(ctx, key, value, { forceFull = false } = {}) {
 
   const msgs = encodeParamCCs(ctx.state.channel, key, value);
   for (const msg of msgs) {
-    ctx.sendRawMidi(msg, `${p.shortName} = ${formatParamValue(p, value)} (CC${msg[1]}=${msg[2]})`);
+    ctx.sendRawMidi(msg, `${p.shortName} = ${formatParamValue(p, value, ctx.state.patch)} (CC${msg[1]}=${msg[2]})`);
   }
 }
 
@@ -216,14 +216,141 @@ function selectProgramOnSynth(ctx, slot) {
 function flushPendingKnobUi(ctx) {
   uiRafId = null;
   let envTouched = false;
+  let syncFreqA = false;
+  let syncFreqB = false;
   for (const key of pendingUiKeys) {
     ctx.paramControls.syncOne(key, ctx.state.patch.params[key]);
     if (key.startsWith('vcf') || key.startsWith('vca')) envTouched = true;
+    if (key === 'oscAMode') syncFreqA = true;
+    if (key === 'oscBMode') syncFreqB = true;
   }
   pendingUiKeys.clear();
+  if (syncFreqA) ctx.paramControls.syncOne('freqA', ctx.state.patch.params.freqA);
+  if (syncFreqB) ctx.paramControls.syncOne('freqB', ctx.state.patch.params.freqB);
   if (envTouched) ctx.refreshEnvelopes();
+  syncHeroPills(ctx, ctx.state.patch);
   ctx.refreshSysExPreview();
   ctx.syncDirtyAndPersist();
+}
+
+const PITCH_MODE_LABELS = ['Free', 'Semi', 'Oct', 'Fixed'];
+const ARP_MODE_LABELS = ['Off', 'Up', 'Down', 'U/D', 'U+D', 'Asgn', 'Rand'];
+const KEY_TRACK_REF_LABELS = ['C1', 'C2', 'C3', 'C4'];
+const PB_TARGET_LABELS = ['Off', 'VCO', 'VCF', 'VCA'];
+
+function getUnisonChordIntervals(patch) {
+  const chord = patch?.extra?.chord;
+  if (!Array.isArray(chord)) return [];
+  const intervals = [];
+  for (const b of chord) {
+    if (b > 0 && b < 128) intervals.push(b);
+  }
+  return intervals;
+}
+
+function syncHeroPills(ctx, active) {
+  if (!active?.params) return;
+  const pr = active.params;
+
+  // VCO A Pitch Mode (default: 1 = Semi)
+  const pVcoA = [];
+  if (pr.oscAMode !== 1) {
+    const lbl = PITCH_MODE_LABELS[pr.oscAMode] || String(pr.oscAMode);
+    pVcoA.push({
+      label: lbl,
+      tab: 'deep-env',
+      tone: pr.oscAMode === 3 ? undefined : 'cyan',
+      title: `Osc A Pitch Mode = ${lbl} — click to open Deep Dive`,
+    });
+  }
+  ctx.renderStatusPills(dom.pillsVcoA, pVcoA);
+
+  // VCO B Pitch Mode (default: 1 = Semi)
+  const pVcoB = [];
+  if (pr.oscBMode !== 1) {
+    const lbl = PITCH_MODE_LABELS[pr.oscBMode] || String(pr.oscBMode);
+    pVcoB.push({
+      label: lbl,
+      tab: 'deep-env',
+      tone: pr.oscBMode === 3 ? undefined : 'cyan',
+      title: `Osc B Pitch Mode = ${lbl} — click to open Deep Dive`,
+    });
+  }
+  ctx.renderStatusPills(dom.pillsVcoB, pVcoB);
+
+  // Noise, Glide & Unison (Voice Spread, Glide Speed, Unison Chord, Arp)
+  const pGlobal = [];
+  if (pr.voiceSpread === 1) {
+    pGlobal.push({ label: 'Spread', tab: 'deep-env', tone: 'cyan', title: 'Voice Spread ON in Deep Dive' });
+  }
+  if (pr.glideMode === 1) {
+    pGlobal.push({ label: 'Glide: Speed', tab: 'deep-env', tone: 'cyan', title: 'Glide Mode = Constant Speed in Deep Dive' });
+  }
+  if (pr.unison === 1) {
+    const intervals = getUnisonChordIntervals(active);
+    if (intervals.length > 0) {
+      const desc = intervals.map((n) => `+${n}`).join(', ');
+      pGlobal.push({ label: 'Chord', tab: 'deep-env', title: `Unison Chord Memory active (${desc} st)` });
+    }
+  }
+  if (pr.arpMode > 0) {
+    const arpLbl = ARP_MODE_LABELS[pr.arpMode] || String(pr.arpMode);
+    pGlobal.push({ label: `Arp: ${arpLbl}`, tab: 'deep-expr', title: `Arpeggiator = ${arpLbl} in Deep Dive` });
+  }
+  ctx.renderStatusPills(dom.pillsGlobal, pGlobal);
+
+  // Main LFO (Audio Rate, Vibrato LFO 2, LFO Aftertouch)
+  const pLfo = [];
+  if (pr.lfoSpeed === 1) {
+    pLfo.push({ label: 'Audio Rate', tab: 'deep-vib', title: 'Main LFO Speed Range = Fast (Audio Rate) in Deep Dive' });
+  }
+  if (pr.vibAmt > 0) {
+    pLfo.push({ label: 'Vib', tab: 'deep-vib', tone: 'cyan', title: 'Vibrato LFO (LFO 2) Amount active in Deep Dive' });
+  }
+  if (pr.lfoAftertouch > 0) {
+    pLfo.push({ label: 'LFO AT', tab: 'deep-expr', tone: 'cyan', title: 'LFO Aftertouch depth active in Deep Dive' });
+  }
+  ctx.renderStatusPills(dom.pillsLfo, pLfo);
+
+  // Low-Pass Filter (Key Track Ref ≠ C3, VCF Aftertouch)
+  const pVcf = [];
+  if (pr.vcfKeyTrack > 0 && pr.keyTrackRef !== 2) {
+    const refLbl = KEY_TRACK_REF_LABELS[pr.keyTrackRef] || String(pr.keyTrackRef);
+    pVcf.push({ label: `Ref ${refLbl}`, tab: 'deep-env', tone: 'cyan', title: `Filter Key Track Ref Note = ${refLbl} in Deep Dive` });
+  }
+  if (pr.vcfAftertouch > 0) {
+    pVcf.push({ label: 'VCF AT', tab: 'deep-expr', tone: 'cyan', title: 'VCF Aftertouch depth active in Deep Dive' });
+  }
+  ctx.renderStatusPills(dom.pillsVcf, pVcf);
+
+  // Filter Envelope (Linear curve, Slow speed)
+  const pVcfEnv = [];
+  if (pr.feShape === 0) {
+    pVcfEnv.push({ label: 'Linear', tab: 'deep-env', tone: 'cyan', title: 'Filter Env Curve = Linear in Deep Dive' });
+  }
+  if (pr.feSpeed === 1) {
+    pVcfEnv.push({ label: 'Slow', tab: 'deep-env', title: 'Filter Env Speed = Slow in Deep Dive' });
+  }
+  ctx.renderStatusPills(dom.pillsVcfEnv, pVcfEnv);
+
+  // Amp Envelope (Linear curve, Slow speed, VCA Aftertouch, non-default Pitch Bend)
+  const pVca = [];
+  if (pr.aeShape === 0) {
+    pVca.push({ label: 'Linear', tab: 'deep-env', tone: 'cyan', title: 'Amp Env Curve = Linear in Deep Dive' });
+  }
+  if (pr.aeSpeed === 1) {
+    pVca.push({ label: 'Slow', tab: 'deep-env', title: 'Amp Env Speed = Slow in Deep Dive' });
+  }
+  if (pr.vcaAftertouch > 0) {
+    pVca.push({ label: 'VCA AT', tab: 'deep-expr', tone: 'cyan', title: 'VCA Aftertouch depth active in Deep Dive' });
+  }
+  if (pr.pbTarget !== 1) {
+    const pbLbl = PB_TARGET_LABELS[pr.pbTarget] || String(pr.pbTarget);
+    pVca.push({ label: `Bend: ${pbLbl}`, tab: 'deep-expr', title: `Pitch Bend Target = ${pbLbl} in Deep Dive` });
+  } else if (pr.pbRange !== 2) {
+    pVca.push({ label: `Bend ±${pr.pbRange}`, tab: 'deep-expr', tone: 'cyan', title: `Pitch Bend Range = ±${pr.pbRange} semitones in Deep Dive` });
+  }
+  ctx.renderStatusPills(dom.pillsVca, pVca);
 }
 
 function applyIncomingKnobParam(ctx, key, newValue, ccNum, ccVal) {
@@ -239,7 +366,7 @@ function applyIncomingKnobParam(ctx, key, newValue, ccNum, ccVal) {
   ctx.flashFollowKnobsLed();
 
   const p = PARAM_BY_KEY.get(key);
-  if (p) ctx.setActionStatus(`Knob: ${p.shortName} = ${formatParamValue(p, clamped)}`);
+  if (p) ctx.setActionStatus(`Knob: ${p.shortName} = ${formatParamValue(p, clamped, ctx.state.patch)}`);
   ctx.logMidi('rx', `Knob ${p ? p.shortName : key} (CC${ccNum}=${ccVal})`, null);
 }
 
@@ -396,6 +523,7 @@ const engine = createEditorEngine({
           subpanels: [
             {
               title: 'VCO A',
+              pillsId: 'pills-vcoa',
               items: [
                 { section: 'osc', group: 'vcoa' },
                 { section: 'osc', group: 'vcoa-waves', layout: 'switches' },
@@ -403,6 +531,7 @@ const engine = createEditorEngine({
             },
             {
               title: 'VCO B & Sync',
+              pillsId: 'pills-vcob',
               items: [
                 { section: 'osc', group: 'vcob' },
                 { section: 'osc', group: 'vcob-waves', layout: 'switches' },
@@ -410,6 +539,7 @@ const engine = createEditorEngine({
             },
             {
               title: 'Noise, Glide & Unison',
+              pillsId: 'pills-global',
               span: true,
               items: [{ section: 'osc', group: 'global', layout: 'grid2' }],
             },
@@ -429,6 +559,7 @@ const engine = createEditorEngine({
             },
             {
               title: 'Main LFO',
+              pillsId: 'pills-lfo',
               items: [
                 { section: 'mod', group: 'lfo' },
                 { section: 'mod', group: 'lfo-dest', layout: 'switches' },
@@ -442,8 +573,8 @@ const engine = createEditorEngine({
           tag: '24dB/OCT ANALOG VCF',
           bodyClass: 'filter-layout',
           subpanels: [
-            { title: 'Low-Pass Filter', items: [{ section: 'filter', group: 'core' }] },
-            { title: 'Filter Envelope', envSvgId: 'env-svg-vcf', items: [{ section: 'filter', group: 'env' }] },
+            { title: 'Low-Pass Filter', pillsId: 'pills-vcf', items: [{ section: 'filter', group: 'core' }] },
+            { title: 'Filter Envelope', pillsId: 'pills-vcf-env', envSvgId: 'env-svg-vcf', items: [{ section: 'filter', group: 'env' }] },
           ],
         },
         {
@@ -453,6 +584,7 @@ const engine = createEditorEngine({
           subpanels: [
             {
               title: 'Amp Envelope',
+              pillsId: 'pills-vca',
               envSvgId: 'env-svg-vca',
               items: [
                 { section: 'amp', group: 'env' },
@@ -555,6 +687,14 @@ const engine = createEditorEngine({
       const def = PARAM_BY_KEY.get(key);
       return def ? setParamValue(patch, def, rawVal) : null;
     },
+    onAfterEdit: (ctx, key) => {
+      if (key === 'oscAMode') {
+        ctx.paramControls.syncOne('freqA', ctx.state.patch.params.freqA);
+      } else if (key === 'oscBMode') {
+        ctx.paramControls.syncOne('freqB', ctx.state.patch.params.freqB);
+      }
+      syncHeroPills(ctx, ctx.state.patch);
+    },
   },
 
   envelopes: [
@@ -622,13 +762,13 @@ const engine = createEditorEngine({
     const p = createInitPatch('saw');
     const pr = p.params;
     const useOscB = Math.random() > 0.25;
-    pr.freqA = [2048, 4096, 6144][rand(0, 2)];
+    pr.freqA = [0, 8192, 8192, 16383][rand(0, 3)];
     pr.volA = rand(9500, 14500);
     pr.pwA = rand(3600, 12800);
     pr.sawA = Math.random() > 0.35 ? 1 : 0;
     pr.triA = Math.random() > 0.7 ? 1 : 0;
     pr.sqrA = !pr.sawA || Math.random() > 0.55 ? 1 : 0;
-    pr.freqB = useOscB ? [2048, 4096, 6144, 8192][rand(0, 3)] : 4096;
+    pr.freqB = useOscB ? [0, 8192, 8192, 12971, 16383][rand(0, 4)] : 8192;
     pr.fineB = rand(7600, 8800);
     pr.volB = useOscB ? rand(7000, 13800) : 0;
     pr.pwB = rand(3600, 12800);
@@ -703,13 +843,21 @@ const engine = createEditorEngine({
       const ccList = msgs.map((m) => `CC${m[1]}=${m[2]}`).join(', ');
       return {
         messages: msgs,
-        description: `${param.shortName} = ${formatParamValue(param, val)} (${ccList})`,
+        description: `${param.shortName} = ${formatParamValue(param, val, patchObj)} (${ccList})`,
       };
     },
 
     onLiveParamEdit: (ctx, key, val, { changed, fromBadge }) => {
       if (!changed && !fromBadge) return;
-      sendParamLiveThrottled(ctx, key, val, { forceFull: Boolean(fromBadge) });
+      const isPitchMode = key === 'oscAMode' || key === 'oscBMode';
+      sendParamLiveThrottled(ctx, key, val, { forceFull: Boolean(fromBadge || isPitchMode) });
+      // FW 1.4.6 only applies a new Pitch Mode on the next Freq update or slot recall;
+      // re-send Freq immediately so live sound matches recall.
+      if (key === 'oscAMode') {
+        sendParamLiveNow(ctx, 'freqA', ctx.state.patch.params.freqA, { forceFull: true });
+      } else if (key === 'oscBMode') {
+        sendParamLiveNow(ctx, 'freqB', ctx.state.patch.params.freqB, { forceFull: true });
+      }
     },
 
     sendLiveScratch: (ctx, patchObj, { label = '', quiet = false } = {}) => {
@@ -877,6 +1025,16 @@ const engine = createEditorEngine({
   ui: {
     bindCustomEvents: () => {
       dom.fwLabel = document.getElementById('fw-label');
+      dom.pillsVcoA = document.getElementById('pills-vcoa');
+      dom.pillsVcoB = document.getElementById('pills-vcob');
+      dom.pillsGlobal = document.getElementById('pills-global');
+      dom.pillsLfo = document.getElementById('pills-lfo');
+      dom.pillsVcf = document.getElementById('pills-vcf');
+      dom.pillsVcfEnv = document.getElementById('pills-vcf-env');
+      dom.pillsVca = document.getElementById('pills-vca');
+    },
+    syncCustomControls: (ctx, activePatch) => {
+      syncHeroPills(ctx, activePatch);
     },
   },
 });

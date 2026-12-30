@@ -149,25 +149,24 @@ const engine = createEditorEngine({
               ],
             },
             {
-              title: 'Oscillator Envelope',
+              title: 'Pitch Envelope',
               envSvgId: 'env-svg-osc',
               items: [{ section: 'oscillator', group: 'env' }],
             },
           ],
         },
         {
-          role: 'lfo',
-          title: 'LFO',
-          tag: 'PARAMS #17–#19',
+          role: 'amp',
+          title: 'AMPLIFIER',
+          tag: 'PARAMS #32–#36',
           subpanels: [
             {
-              title: 'Low-Frequency Oscillator',
+              title: 'VCA Envelope & Output',
+              envSvgId: 'env-svg-amp',
               items: [
-                { section: 'lfo', group: 'main' },
-                {
-                  kind: 'note',
-                  html: 'LFO routes via <strong>Osc Freq LFO</strong> (#05), <strong>PW LFO</strong> (#16), and <strong>Filter LFO</strong> (#29). External Mod Wheel adds to Prog Amount.',
-                },
+                { section: 'amplifier', group: 'env' },
+                { kind: 'divider' },
+                { section: 'amplifier', group: 'output' },
               ],
             },
           ],
@@ -193,17 +192,18 @@ const engine = createEditorEngine({
           ],
         },
         {
-          role: 'amp',
-          title: 'AMPLIFIER',
-          tag: 'PARAMS #32–#36',
+          role: 'lfo',
+          title: 'LFO',
+          tag: 'PARAMS #17–#19',
           subpanels: [
             {
-              title: 'VCA Envelope & Output',
-              envSvgId: 'env-svg-amp',
+              title: 'Low-Frequency Oscillator',
               items: [
-                { section: 'amplifier', group: 'env' },
-                { kind: 'divider' },
-                { section: 'amplifier', group: 'output' },
+                { section: 'lfo', group: 'main' },
+                {
+                  kind: 'note',
+                  html: 'LFO routes via <strong>Osc Freq LFO</strong> (#05), <strong>PW LFO</strong> (#16), and <strong>Filter LFO</strong> (#29). External Mod Wheel adds to Prog Amount.',
+                },
               ],
             },
           ],

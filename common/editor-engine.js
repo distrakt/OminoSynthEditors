@@ -246,7 +246,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     sidebarOpen: true,
     alsoStoreToSynth: true,
     setupGuideDismissed: false,
-    selfTestOpts: { roundTrip: true, wholePatch: true, audible: true },
 
     pendingFetchTimer: null,
     bankFetchResolver: null,
@@ -487,7 +486,6 @@ export function createEditorEngine(driver, hostCtx = null) {
         sidebarOpen: state.sidebarOpen,
         alsoStoreToSynth: state.alsoStoreToSynth,
         setupGuideDismissed: state.setupGuideDismissed,
-        selfTestOpts: state.selfTestOpts,
       };
       if (supportsFollowKnobs) data.followKnobs = state.followKnobs;
       localStorage.setItem(meta.prefsStorageKey, JSON.stringify(data));
@@ -1107,23 +1105,20 @@ export function createEditorEngine(driver, hostCtx = null) {
     const chkRoundTrip = optById('chk-selftest-roundtrip');
     const chkWhole = optById('chk-selftest-whole');
     const chkAudible = optById('chk-selftest-audible');
-    const chkAllowUnreadable = optById('chk-selftest-allow-unreadable');
     const btnCopy = optById('btn-selftest-copy');
     const btnClose = optById('btn-selftest-close');
     const btnAbort = optById('btn-selftest-abort');
     const btnRun = optById('btn-selftest-run');
 
     if (titleEl) titleEl.textContent = `${meta.synthName} — Hardware Self-Test`;
-    if (chkRoundTrip) chkRoundTrip.checked = state.selfTestOpts.roundTrip !== false;
-    if (chkWhole) chkWhole.checked = hasEditBufFetch && state.selfTestOpts.wholePatch !== false;
-    if (chkAudible) chkAudible.checked = state.selfTestOpts.audible !== false;
-    if (chkAllowUnreadable) chkAllowUnreadable.checked = false;
+    if (chkRoundTrip) chkRoundTrip.checked = true;
+    if (chkWhole) chkWhole.checked = hasEditBufFetch;
+    if (chkAudible) chkAudible.checked = true;
 
     const readOpts = () => ({
       roundTrip: Boolean(chkRoundTrip?.checked),
       wholePatch: Boolean(hasEditBufFetch && chkWhole?.checked),
       audible: Boolean(chkAudible?.checked),
-      allowUnreadableSlots: Boolean(chkAllowUnreadable?.checked),
     });
 
     const previewRunner = createSelfTestRunner(buildSelfTestEnv());
@@ -1141,7 +1136,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (chkRoundTrip) chkRoundTrip.disabled = disabled;
       if (chkWhole) chkWhole.disabled = disabled || !hasEditBufFetch;
       if (chkAudible) chkAudible.disabled = disabled;
-      if (chkAllowUnreadable) chkAllowUnreadable.disabled = disabled;
     };
 
     const refreshScope = () => {
@@ -1214,26 +1208,11 @@ export function createEditorEngine(driver, hostCtx = null) {
     setCheckboxesDisabled(false);
     refreshScope();
 
-    const onOptChange = () => {
-      const opts = readOpts();
-      state.selfTestOpts = {
-        roundTrip: opts.roundTrip,
-        wholePatch: opts.wholePatch,
-        audible: opts.audible,
-      };
-      savePrefs();
-      refreshScope();
-    };
+    const onOptChange = () => refreshScope();
 
     const onRun = async () => {
       if (running) return;
       const opts = readOpts();
-      state.selfTestOpts = {
-        roundTrip: opts.roundTrip,
-        wholePatch: opts.wholePatch,
-        audible: opts.audible,
-      };
-      savePrefs();
 
       running = true;
       aborted = false;
@@ -1333,6 +1312,7 @@ export function createEditorEngine(driver, hostCtx = null) {
           btnRun.classList.remove('hidden');
         }
         if (lastReport) btnCopy?.classList.remove('hidden');
+        if (reportEl) reportEl.scrollTop = 0;
 
         const ok = Boolean(result && !result.aborted && !result.fatal && result.failures === 0);
         setTabTitle(`${ok ? '✅' : '⚠️'} ${meta.synthName}`);
@@ -1345,7 +1325,7 @@ export function createEditorEngine(driver, hostCtx = null) {
             ? ` (${result.knownCount} known quirk${result.knownCount === 1 ? '' : 's'})`
             : '';
           statusTextEl.textContent = result?.aborted
-            ? 'Self-test aborted — slots restored where possible'
+            ? 'Self-test stopped — slots restored where possible'
             : result?.fatal
               ? `❌ Stopped: ${result.fatal}`
               : ok
@@ -1360,7 +1340,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (!running) return;
       aborted = true;
       if (btnAbort) btnAbort.disabled = true;
-      if (statusTextEl) statusTextEl.textContent = 'Aborting and restoring slots…';
+      if (statusTextEl) statusTextEl.textContent = 'Stopping and restoring slots…';
       if (state.selftestFetchResolver) {
         const fn = state.selftestFetchResolver;
         state.selftestFetchResolver = null;
@@ -1388,7 +1368,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       chkRoundTrip?.removeEventListener('change', onOptChange);
       chkWhole?.removeEventListener('change', onOptChange);
       chkAudible?.removeEventListener('change', onOptChange);
-      chkAllowUnreadable?.removeEventListener('change', onOptChange);
       btnRun?.removeEventListener('click', onRun);
       btnAbort?.removeEventListener('click', onAbort);
       btnCopy?.removeEventListener('click', onCopy);
@@ -1411,7 +1390,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     chkRoundTrip?.addEventListener('change', onOptChange);
     chkWhole?.addEventListener('change', onOptChange);
     chkAudible?.addEventListener('change', onOptChange);
-    chkAllowUnreadable?.addEventListener('change', onOptChange);
     btnRun?.addEventListener('click', onRun);
     btnAbort?.addEventListener('click', onAbort);
     btnCopy?.addEventListener('click', onCopy);
@@ -3656,13 +3634,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (typeof prefs.sidebarOpen === 'boolean') state.sidebarOpen = prefs.sidebarOpen;
     if (typeof prefs.alsoStoreToSynth === 'boolean') state.alsoStoreToSynth = prefs.alsoStoreToSynth;
     if (typeof prefs.setupGuideDismissed === 'boolean') state.setupGuideDismissed = prefs.setupGuideDismissed;
-    if (prefs.selfTestOpts && typeof prefs.selfTestOpts === 'object') {
-      state.selfTestOpts = {
-        roundTrip: prefs.selfTestOpts.roundTrip !== false,
-        wholePatch: prefs.selfTestOpts.wholePatch !== false,
-        audible: prefs.selfTestOpts.audible !== false,
-      };
-    }
 
     if (!isSharedHost) {
       el.midiChannel.value = String(state.channel);

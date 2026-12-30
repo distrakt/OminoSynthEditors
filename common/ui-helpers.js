@@ -84,7 +84,10 @@ export function renderStatusPills(container, pills, onOpenTab) {
     btn.className = `status-pill${pill.tone === 'cyan' ? ' tone-cyan' : ''}`;
     btn.textContent = pill.label;
     btn.title = pill.title || `Open Deep Dive (${pill.label})`;
-    btn.addEventListener('click', () => onOpenTab?.(pill.tab));
+    btn.addEventListener('click', (e) => {
+      if (e?.detail > 0) btn.blur?.();
+      onOpenTab?.(pill.tab);
+    });
     container.appendChild(btn);
   }
 }

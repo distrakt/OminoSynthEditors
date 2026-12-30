@@ -192,9 +192,10 @@ export function createParamControls({
             tBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
             updateBadge(tp, tId, tBadgeEl, val);
           };
-          tBtn.addEventListener('click', () =>
-            onChange(tId, getValue(tId) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false })
-          );
+          tBtn.addEventListener('click', (e) => {
+            if (e?.detail > 0) tBtn.blur?.();
+            onChange(tId, getValue(tId) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false });
+          });
 
           const trackRow = document.createElement('div');
           trackRow.className = 'param-slider-track-row';
@@ -228,9 +229,10 @@ export function createParamControls({
           btn.setAttribute('aria-pressed', on ? 'true' : 'false');
           updateBadge(p, id, badgeEl, val);
         };
-        btn.addEventListener('click', () =>
-          onChange(id, getValue(id) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false })
-        );
+        btn.addEventListener('click', (e) => {
+          if (e?.detail > 0) btn.blur?.();
+          onChange(id, getValue(id) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false });
+        });
 
         container.appendChild(btn);
         updaters.set(id, syncToggle);
@@ -255,9 +257,10 @@ export function createParamControls({
           if (lblEl) lblEl.textContent = on ? onLbl : offLbl;
           updateBadge(p, id, badgeEl, val);
         };
-        btn.addEventListener('click', () =>
-          onChange(id, getValue(id) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false })
-        );
+        btn.addEventListener('click', (e) => {
+          if (e?.detail > 0) btn.blur?.();
+          onChange(id, getValue(id) ? 0 : 1, { immediate: true, keepStash: false, fromBadge: false });
+        });
 
         container.appendChild(btn);
         updaters.set(id, syncHeaderToggle);
@@ -281,7 +284,8 @@ export function createParamControls({
           b.type = 'button';
           b.className = 'toggle-btn';
           b.innerHTML = `<span>${optLabel}</span><span class="toggle-led" aria-hidden="true"></span>`;
-          b.addEventListener('click', () => {
+          b.addEventListener('click', (e) => {
+            if (e?.detail > 0) b.blur?.();
             const cur = getValue(id) ?? 0;
             onChange(id, cur ^ (1 << bitIdx), { immediate: true, keepStash: false, fromBadge: false });
           });
@@ -320,9 +324,10 @@ export function createParamControls({
           b.className = 'seg-btn';
           b.textContent = optLabel;
           if (stacked) b.style.flex = '1';
-          b.addEventListener('click', () =>
-            onChange(id, idx, { immediate: true, keepStash: false, fromBadge: false })
-          );
+          b.addEventListener('click', (e) => {
+            if (e?.detail > 0) b.blur?.();
+            onChange(id, idx, { immediate: true, keepStash: false, fromBadge: false });
+          });
           group.appendChild(b);
           return b;
         });

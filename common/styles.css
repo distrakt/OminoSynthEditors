@@ -2144,6 +2144,14 @@ input[type="range"].max-slider::-webkit-slider-thumb:active {
   background: var(--sci-amber);
 }
 
+input[type="range"].max-slider:focus::-webkit-slider-thumb {
+  border-color: var(--slider-color, var(--sci-amber));
+  box-shadow:
+    0 0 0 2px var(--slider-color, var(--sci-amber)),
+    0 0 8px color-mix(in srgb, var(--slider-color, var(--sci-amber)) 65%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.75);
+}
+
 input[type="range"].max-slider::-moz-range-thumb {
   width: 14px;
   height: 18px;
@@ -2152,6 +2160,27 @@ input[type="range"].max-slider::-moz-range-thumb {
   border: 1px solid #101216;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
   cursor: grab;
+}
+
+input[type="range"].max-slider:focus::-moz-range-thumb {
+  border-color: var(--slider-color, var(--sci-amber));
+  box-shadow:
+    0 0 0 2px var(--slider-color, var(--sci-amber)),
+    0 0 8px color-mix(in srgb, var(--slider-color, var(--sci-amber)) 65%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.75);
+}
+
+.param-slider-row:focus-within .param-name {
+  color: #ffffff;
+}
+
+.toggle-btn:focus-visible,
+.inline-toggle-btn:focus-visible,
+.subpanel-toggle-btn:focus-visible,
+.seg-btn:focus-visible,
+.subpanel-pills .status-pill:focus-visible {
+  outline: 1px solid var(--sci-amber);
+  outline-offset: 1px;
 }
 
 /* Semantic slider thumb legends (ADSR, Cutoff/Resonance dots, Volume bar) */

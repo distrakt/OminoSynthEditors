@@ -181,6 +181,7 @@ else:
     <tr><td>LFO Target (CC 59)</td><td class="mono">0:A+B (00H) · 1:A (21H) · 2:B (42H) · 3:VCA (63H)</td></tr>
     <tr><td>VCF Key Track (CC 60)</td><td class="mono">0:Off (00H) · 1:Half (2BH) · 2:Full (56H)</td></tr>
     <tr><td>4-State Modes (CC 66–69, 78)</td><td class="mono">0 (00H) · 1 (20H) · 2 (40H) · 3 (60H)</td></tr>
+    <tr><td>Osc A/B Pitch Modes (CC 68/69)</td><td class="mono">0:Free (±36 st continuous) · 1:Semi (±12 st) · 2:Oct (±3 oct, 7 equal zones) · 3:Fixed (untracked, ~493 ≈ C4)</td></tr>
     <tr><td>Arp Mode (CC 73)</td><td class="mono">0:Off (00H) · 1:Up (13H) · 2:Down (25H) · 3:U/D (37H) · 4:U+D (4AH) · 5:Asgn (5CH) · 6:Rand (6EH)</td></tr>
   </tbody>
 </table></div>
@@ -204,6 +205,7 @@ else:
 <div class="callout quirk">
   <div class="callout-title"><span class="callout-tag">Firmware 1.4.6 Quirks</span> Pot Drift, Outgoing Knobs, Copy Bug &amp; Third-Party CSV Pitfall</div>
   <ul>
+    <li><strong>Osc A/B Pitch Mode (CC 68/69) deferred apply:</strong> Changing Pitch Mode over live MIDI CC does not re-quantize the currently sounding oscillator until <code>Freq A/B</code> receives a new CC update (or the slot is recalled). Re-send <code>CC 8/80</code> or <code>CC 11/83</code> immediately after changing mode so live pitch matches preset recall. Center concert pitch is <code>500</code> (<code>0x8000</code> / 11-bit <code>0x400</code>).</li>
     <li><strong>Front-panel knobs transmit 7-bit Coarse MSB only</strong> (no LSB) — scale Follow Knobs across full range (<code>round(cc * 16383 / 127)</code>) and watch for stray analog pot drift CCs.</li>
     <li><strong>LFO Speed Range (CC 58):</strong> <code>0 = Slow</code>, <code>1 = Fast/Audio</code> (some community charts invert this).</li>
     <li><strong>Front-panel copy bug:</strong> <code>[REC][nn][nn]</code> drops patch names; SysEx <code>78H</code> always preserves the 16-byte ASCII name cleanly.</li>

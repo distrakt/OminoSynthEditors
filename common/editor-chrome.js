@@ -289,7 +289,7 @@ function renderSelfTestDialogHtml(meta) {
         <div id="selftest-options-panel" class="selftest-options">
           <div class="selftest-warning">
             <p id="selftest-slots-note" class="selftest-warning-lead"></p>
-            <p>Turn your synth volume down first. Sounds will play, unsaved edit-buffer changes on the synth will be lost, and the selected user slots will be overwritten. We will try to restore those slots when finished, <strong>but make your own backup first</strong>. Keep this browser tab focused while running.</p>
+            <p>Lower synth volume first. Sounds will play, unsaved edit-buffer changes on the synth will be lost, and the selected user slots will be overwritten. We will try to restore those slots when finished, <strong>but make your own backup first</strong>. Keep this browser tab focused while running.</p>
           </div>
           <div class="selftest-checks">
             <label class="dialog-check-row">
@@ -303,10 +303,6 @@ function renderSelfTestDialogHtml(meta) {
             <label class="dialog-check-row">
               <input type="checkbox" id="chk-selftest-audible" checked />
               <span>Audible test sequence (rising progress notes + 25-note filter sweep)</span>
-            </label>
-            <label class="dialog-check-row selftest-check-subtle">
-              <input type="checkbox" id="chk-selftest-allow-unreadable" />
-              <span>Allow overwriting test slots that cannot be read (e.g. unwritten slots)</span>
             </label>
           </div>
           <p id="selftest-scope" class="selftest-scope"></p>
@@ -332,7 +328,7 @@ function renderSelfTestDialogHtml(meta) {
         </div>
         <div class="selftest-footer-right">
           <button type="button" id="btn-selftest-close" class="btn btn-subtle">Cancel</button>
-          <button type="button" id="btn-selftest-abort" class="btn btn-danger hidden">Abort</button>
+          <button type="button" id="btn-selftest-abort" class="btn btn-danger hidden">Stop</button>
           <button type="button" id="btn-selftest-run" class="btn btn-primary">Run Self-Test</button>
         </div>
       </div>

@@ -256,4 +256,60 @@ if (elementsById.get('bank-synth-strip-text').textContent !== '✓ 1 slot synced
   throw new Error(`Expected "✓ 1 slot synced" after single store, got "${elementsById.get('bank-synth-strip-text').textContent}"`);
 }
 
+// Verify Osc A Pitch Mode change updates Freq A readout, Hero pill & immediately re-sends CC 8
+const pillsVcoA = elementsById.get('pills-vcoa');
+const pillsGlobal = elementsById.get('pills-global');
+const pillsLfo = elementsById.get('pills-lfo');
+const pillsVcf = elementsById.get('pills-vcf');
+const pillsVcfEnv = elementsById.get('pills-vcf-env');
+const pillsVca = elementsById.get('pills-vca');
+for (const [label, el] of [
+  ['vcoa', pillsVcoA], ['global', pillsGlobal], ['lfo', pillsLfo],
+  ['vcf', pillsVcf], ['vcf-env', pillsVcfEnv], ['vca', pillsVca],
+]) {
+  if (!el || el.children.length !== 0) {
+    throw new Error(`Expected 0 pills on /saw Init for ${label}, got ${el?.children.length}`);
+  }
+}
+const freqAInput = elementsById.get('param-freqA');
+freqAInput.value = '11704';
+freqAInput.dispatchEvent({ type: 'change' });
+const vcoaContainer = containers.get('osc::vcoa');
+const freqAValSpan = vcoaContainer.children[0].children[0].children[1];
+if (freqAValSpan.textContent !== '+5.00 (5B7) 714') {
+  throw new Error(`Expected Semi Freq A readout "+5.00 (5B7) 714", got "${freqAValSpan.textContent}"`);
+}
+const voiceContainer = containers.get('deep-env::voice');
+const oscAModeRow = voiceContainer.children[3]; // voiceSpread, glideMode, keyTrackRef, oscAMode
+const octBtn = oscAModeRow.children[1].children[2]; // 0=Free, 1=Semi, 2=Oct, 3=Fixed
+const sentBeforeMode = sentMidi.length;
+octBtn.dispatchEvent({ type: 'click' });
+if (freqAValSpan.textContent !== '+24.00 (5B7) 714') {
+  throw new Error(`Expected Oct Freq A readout "+24.00 (5B7) 714", got "${freqAValSpan.textContent}"`);
+}
+if (pillsVcoA.children.length !== 1 || pillsVcoA.children[0].textContent !== 'Oct') {
+  throw new Error(`Expected VCO A Hero pill "Oct", got ${pillsVcoA.children.map((c) => c.textContent)}`);
+}
+const modeMsgs = sentMidi.slice(sentBeforeMode);
+if (modeMsgs.length < 2 || modeMsgs[0][1] !== 68 || modeMsgs[0][2] !== 0x40 || modeMsgs[1][1] !== 8) {
+  throw new Error(`Expected CC 68=0x40 followed by CC 8 re-send on Pitch Mode change, got ${JSON.stringify(modeMsgs)}`);
+}
+
+// Verify Deep Dive pills light up on Arp + Voice Spread + Slow Filter Env
+const spreadBtn = elementsById.get('param-voiceSpread');
+spreadBtn.dispatchEvent({ type: 'click' });
+const perfContainer = containers.get('deep-expr::perf');
+const arpRow = perfContainer.children[4]; // pbTarget, pbRange, modWheelTarget, modWheelAmt, arpMode
+arpRow.children[1].children[1].dispatchEvent({ type: 'click' }); // 1 = Up
+const globalLabels = pillsGlobal.children.map((c) => c.textContent);
+if (!globalLabels.includes('Spread') || !globalLabels.includes('Arp: Up')) {
+  throw new Error(`Expected Global pills Spread & Arp: Up, got ${JSON.stringify(globalLabels)}`);
+}
+const deepEnvContainer = containers.get('deep-env::env');
+const feSpeedRow = deepEnvContainer.children[1]; // feShape, feSpeed
+feSpeedRow.children[1].children[1].dispatchEvent({ type: 'click' }); // 1 = Slow
+if (pillsVcfEnv.children.length !== 1 || pillsVcfEnv.children[0].textContent !== 'Slow') {
+  throw new Error(`Expected Filter Env pill "Slow", got ${pillsVcfEnv.children.map((c) => c.textContent)}`);
+}
+
 print(`PRO-800 BOOT & FOLLOW-KNOBS PASSED: totalControls=${totalControls}, sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}, chOpts=${chSelect.children.length}`);

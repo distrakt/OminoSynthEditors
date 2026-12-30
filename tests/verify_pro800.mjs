@@ -5,6 +5,8 @@ import {
   SCRATCH_SLOT,
   MAX_USER_SLOT,
   formatSlotCode,
+  formatOscFreqValue,
+  formatParamValue,
   createInitPatch,
   encodePatchSysEx,
   decodePatchSysEx,
@@ -204,5 +206,46 @@ assert(decBank0[0].patch.name === '/saw', 'Starter slot name wrong');
 assert(decBank0[3].patch.name === '/silent', `Expected blank slot encoded as /silent, got "${decBank0[3].patch.name}"`);
 const importedBank0 = bankFromSysExPatches(decBank0, 'RT');
 assert(importedBank0.slots[0].name === '/saw' && importedBank0.slots[3].name === '/silent', '/silent round-trip failed');
+
+// 11. Hardware-verified Osc Pitch Mode readouts (<±S.CC | fixed> (<hex3>) <dec3>) & 500 Init center
+for (const tpl of ['saw', 'brass', 'pad', 'silent']) {
+  const p = createInitPatch(tpl);
+  assert(p.params.freqA === 8192 && p.params.freqB === 8192, `Init ${tpl} pitch must default to 8192 (500)`);
+}
+assert(formatOscFreqValue(8192, 1) === '0.00 (400) 500', `Semi center mismatch: ${formatOscFreqValue(8192, 1)}`);
+assert(formatOscFreqValue(0, 1) === '−12.00 (000) 000', `Semi min mismatch: ${formatOscFreqValue(0, 1)}`);
+assert(formatOscFreqValue(16383, 1) === '+12.00 (7FF) 999', `Semi max mismatch: ${formatOscFreqValue(16383, 1)}`);
+assert(formatOscFreqValue(0, 2) === '−36.00 (000) 000', `Oct min mismatch: ${formatOscFreqValue(0, 2)}`);
+assert(formatOscFreqValue(8192, 2) === '0.00 (400) 500', `Oct center mismatch: ${formatOscFreqValue(8192, 2)}`);
+assert(formatOscFreqValue(11704, 2) === '+24.00 (5B7) 714', `Oct +24 mismatch: ${formatOscFreqValue(11704, 2)}`);
+assert(formatOscFreqValue(16383, 2) === '+36.00 (7FF) 999', `Oct max mismatch: ${formatOscFreqValue(16383, 2)}`);
+assert(formatOscFreqValue(0, 0) === '−36.00 (000) 000', `Free min mismatch: ${formatOscFreqValue(0, 0)}`);
+assert(formatOscFreqValue(8192, 0) === '0.00 (400) 500', `Free center mismatch: ${formatOscFreqValue(8192, 0)}`);
+assert(formatOscFreqValue(16383, 0) === '+36.00 (7FF) 999', `Free max mismatch: ${formatOscFreqValue(16383, 0)}`);
+assert(formatOscFreqValue(8085, 3) === 'fixed (3F3) 493', `Fixed mismatch: ${formatOscFreqValue(8085, 3)}`);
+const octPatch = createInitPatch('saw');
+octPatch.params.oscAMode = 2;
+assert(formatParamValue('freqA', 11704, octPatch) === '+24.00 (5B7) 714', 'formatParamValue should use patch oscAMode');
+
+// Verify all hardware-calibrated 11-bit hex boundaries for Semi and Oct modes
+const v14ForU11 = (u11) => (u11 >= 0x7FF ? 16383 : u11 << 3);
+const semiExpect = (st) => (st === 0 ? '0.00' : st > 0 ? `+${st}.00` : `−${Math.abs(st)}.00`);
+for (const [hx, st] of [
+  [0x02A, -11], [0x3D5, 0], [0x42A, 1], [0x480, 2], [0x4D5, 3],
+  [0x52A, 4], [0x580, 5], [0x5D5, 6], [0x680, 8], [0x780, 11], [0x7D5, 12],
+]) {
+  const below = formatOscFreqValue(v14ForU11(hx - 1), 1);
+  const at = formatOscFreqValue(v14ForU11(hx), 1);
+  assert(below.startsWith(`${semiExpect(st - 1)} `), `Semi below 0x${hx.toString(16)}: got "${below}"`);
+  assert(at.startsWith(`${semiExpect(st)} `), `Semi at 0x${hx.toString(16)}: got "${at}"`);
+}
+for (const [hx, st] of [
+  [0x124, -24], [0x249, -12], [0x36D, 0], [0x492, 12], [0x5B6, 24], [0x6DB, 36],
+]) {
+  const below = formatOscFreqValue(v14ForU11(hx - 1), 2);
+  const at = formatOscFreqValue(v14ForU11(hx), 2);
+  assert(below.startsWith(`${semiExpect(st - 12)} `), `Oct below 0x${hx.toString(16)}: got "${below}"`);
+  assert(at.startsWith(`${semiExpect(st)} `), `Oct at 0x${hx.toString(16)}: got "${at}"`);
+}
 
 print('ALL PRO-800 CODEC & BANK TESTS PASSED (64 params, 210B SysEx, 0x6E/0x6F, empty-slot, /empty sentinel, 20 groups)');
