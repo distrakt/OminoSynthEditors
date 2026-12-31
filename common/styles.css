@@ -1044,6 +1044,9 @@ html, body {
 
 .toast-slot.error { color: #ff6e5e; }
 .toast-slot.ok { color: var(--sci-green); }
+.toast-slot .status-note-qwerty { color: var(--sci-amber); }
+.toast-slot .status-note-midi { color: var(--sci-cyan); }
+.toast-slot .status-note-mixed { color: var(--text-secondary); }
 
 /* ==================== WORKSPACE & BANK SIDEBAR ==================== */
 .workspace-layout {

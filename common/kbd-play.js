@@ -60,6 +60,7 @@ export function createKeyboardController({
   sendRawMidi,
   setStatus,
   onActiveChange = null,
+  onHeldNotesChange = null,
   onNotePlayed = null,
   isActive = () => true,
   isBlockingModalOpen = () => false,
@@ -89,7 +90,22 @@ export function createKeyboardController({
     setStatus(`Keyboard range: ${midiNoteName(next)} – ${midiNoteName(Math.min(127, next + KBD_SCALE.length - 1))}`);
   }
 
+  function notifyHeldNotes() {
+    if (onHeldNotesChange) {
+      onHeldNotesChange(
+        Array.from(activeNotes.entries(), ([keyId, entry]) => ({
+          id: `q:${keyId}`,
+          note: entry.note,
+        }))
+      );
+      return;
+    }
+    const held = Array.from(activeNotes.values(), (n) => midiNoteName(n.note)).join(' ');
+    setStatus(held ? `♪ ${held}` : '');
+  }
+
   function releaseAll(sendPanicCC = false) {
+    const hadNotes = activeNotes.size > 0;
     if (hasMidiOut()) {
       for (const [, entry] of activeNotes) {
         sendRawMidi(
@@ -104,6 +120,7 @@ export function createKeyboardController({
       const ch = getChannel();
       sendRawMidi([0xB0 | (ch - 1), 0x7B, 0x00], `All Notes Off (Ch ${ch})`);
     }
+    if (hadNotes && !sendPanicCC) notifyHeldNotes();
     updateDisplay();
   }
 
@@ -135,21 +152,27 @@ export function createKeyboardController({
     if (!getEnabled()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.repeat) return;
-    if (isTypingElement(document.activeElement)) return;
     if (isBlockingModalOpen()) return;
+
+    const activeEl = document.activeElement;
+    const activeIsSelect = activeEl?.tagName === 'SELECT';
+    if (!activeIsSelect && isTypingElement(activeEl)) return;
 
     if (e.key === 'Escape') {
       if (isEscapeBlocked()) return;
+      if (activeIsSelect) activeEl.blur?.();
       releaseAll(true);
       setStatus('All Notes Off');
       return;
     }
     if (e.key === '[' || e.code === 'BracketLeft') {
+      if (activeIsSelect) activeEl.blur?.();
       e.preventDefault();
       shiftOctave(-1);
       return;
     }
     if (e.key === ']' || e.code === 'BracketRight') {
+      if (activeIsSelect) activeEl.blur?.();
       e.preventDefault();
       shiftOctave(1);
       return;
@@ -157,6 +180,7 @@ export function createKeyboardController({
 
     const semitone = getSemitoneFromKeyEvent(e);
     if (semitone === null) return;
+    if (activeIsSelect) activeEl.blur?.();
 
     e.preventDefault();
     const keyId = e.code || (e.key || '').toLowerCase();
@@ -169,7 +193,7 @@ export function createKeyboardController({
     sendRawMidi([0x90 | (ch - 1), note, 0x64], `Note On ${midiNoteName(note)} (${note}) Ch ${ch}`);
     onNotePlayed?.(note, 0x64);
     updateDisplay();
-    setStatus(`♪ ${Array.from(activeNotes.values(), (n) => midiNoteName(n.note)).join(' ')}`);
+    notifyHeldNotes();
   }
 
   function onKeyUp(e) {
@@ -183,9 +207,8 @@ export function createKeyboardController({
         [0x90 | (entry.channel - 1), entry.note, 0x00],
         `Note Off ${midiNoteName(entry.note)} (${entry.note}) Ch ${entry.channel}`
       );
-      const held = Array.from(activeNotes.values(), (n) => midiNoteName(n.note)).join(' ');
-      if (held) setStatus(`♪ ${held}`);
     }
+    notifyHeldNotes();
     updateDisplay();
   }
 
@@ -216,13 +239,21 @@ export function createKeyboardController({
           : 'Qwerty Play OFF'
       );
     });
-    btnOctDown.addEventListener('click', () => shiftOctave(-1));
-    btnOctUp.addEventListener('click', () => shiftOctave(1));
+    btnOctDown.addEventListener('click', (e) => {
+      if (e?.detail > 0) btnOctDown.blur?.();
+      shiftOctave(-1);
+    });
+    btnOctUp.addEventListener('click', (e) => {
+      if (e?.detail > 0) btnOctUp.blur?.();
+      shiftOctave(1);
+    });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     document.addEventListener('change', (e) => {
       if (getEnabled() && e.target?.tagName === 'SELECT' && !isBlockingModalOpen()) {
-        e.target.blur();
+        const sel = e.target;
+        sel.blur?.();
+        setTimeout(() => sel.blur?.(), 0);
       }
     });
     document.addEventListener(

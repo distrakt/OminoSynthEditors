@@ -242,20 +242,27 @@ export function createWebMidiHost({
     }
   }
 
+  function blurSelectSoon(sel) {
+    if (!sel) return;
+    sel.blur?.();
+    setTimeout(() => sel.blur?.(), 0);
+  }
+
   function bind() {
     elements?.midiKbdIn?.addEventListener('change', () => {
       selectKbdIn(elements.midiKbdIn.value, true);
-      elements.midiKbdIn.blur();
+      blurSelectSoon(elements.midiKbdIn);
     });
     elements?.midiIn?.addEventListener('change', () => {
       selectMidiIn(elements.midiIn.value, true);
-      elements.midiIn.blur();
+      blurSelectSoon(elements.midiIn);
     });
     elements?.midiOut?.addEventListener('change', () => {
       selectMidiOut(elements.midiOut.value, true);
-      elements.midiOut.blur();
+      blurSelectSoon(elements.midiOut);
     });
-    elements?.btnRefreshMidi?.addEventListener('click', () => {
+    elements?.btnRefreshMidi?.addEventListener('click', (e) => {
+      if (e?.detail > 0) elements.btnRefreshMidi.blur?.();
       if (midiAccess) {
         populatePorts();
         setActionStatus?.('Refreshed MIDI ports');

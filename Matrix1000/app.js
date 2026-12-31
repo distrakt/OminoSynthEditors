@@ -463,7 +463,13 @@ const engine = createEditorEngine({
     editThrottleMs: 35,
     paramPushDelayMs: 75,
     scratchSettleMs: 160,
-    selfTestTiming: { settleMs: 120, fetchGapMs: 80 },
+    // selfTestTiming: { settleMs: 120, fetchGapMs: 80 },
+    // 2026-12-29 noticed one unit passed with the above, a different
+    // matrix 1000 needed these much slower timings.
+    // both with 1.16 roms.
+    selfTestTiming: { paramDelayMs: 120, settleMs: 180, fetchGapMs: 120, storeSettleMs: 300 },
+
+  
     groupStoreDelayMs: 120,
     groupFetchTimeoutMs: 1500,
     groupFetchDelayMs: 30,

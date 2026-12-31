@@ -12,7 +12,7 @@
  * patch, params, envelopes, initTemplates, randomize, midi, dialogs, ui).
  */
 
-import { createKeyboardController } from './kbd-play.js';
+import { createKeyboardController, midiNoteName } from './kbd-play.js';
 import { renderEnvelopeSvg, createMidiLogger, renderStatusPills } from './ui-helpers.js';
 import { createUnsavedDialog, createUnsavedGuards } from './dialogs.js';
 import { createWebMidiHost } from './webmidi-host.js';
@@ -515,9 +515,90 @@ export function createEditorEngine(driver, hostCtx = null) {
     }, persistDebounceMs);
   }
 
+  let showingHeldNotes = false;
+  const heldNoteStack = [];
+
   function setActionStatus(text, tone = '') {
+    showingHeldNotes = false;
+    el.actionStatus.innerHTML = '';
     el.actionStatus.textContent = text;
     el.actionStatus.className = `toast-slot ${tone}`.trim();
+  }
+
+  function renderHeldNotesStatus() {
+    if (!el.actionStatus) return;
+    if (heldNoteStack.length === 0) {
+      if (!showingHeldNotes) return;
+      showingHeldNotes = false;
+      el.actionStatus.innerHTML = '';
+      el.actionStatus.textContent = '';
+      el.actionStatus.className = 'toast-slot';
+      return;
+    }
+    showingHeldNotes = true;
+    el.actionStatus.className = 'toast-slot';
+    el.actionStatus.innerHTML = '';
+
+    let hasQwerty = false;
+    let hasMidi = false;
+    for (const entry of heldNoteStack) {
+      if (entry.source === 'midi') hasMidi = true;
+      else hasQwerty = true;
+    }
+    const glyphSpan = document.createElement('span');
+    glyphSpan.className =
+      hasQwerty && hasMidi
+        ? 'status-note-mixed'
+        : hasMidi
+          ? 'status-note-midi'
+          : 'status-note-qwerty';
+    glyphSpan.textContent = '♪';
+    el.actionStatus.appendChild(glyphSpan);
+
+    for (const entry of heldNoteStack) {
+      const sp = document.createElement('span');
+      sp.className = entry.source === 'midi' ? 'status-note-midi' : 'status-note-qwerty';
+      sp.textContent = ` ${midiNoteName(entry.note)}`;
+      el.actionStatus.appendChild(sp);
+    }
+  }
+
+  function syncQwertyHeldNotes(entries) {
+    const keepIds = new Set(entries.map((e) => e.id));
+    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
+      if (heldNoteStack[i].source === 'qwerty' && !keepIds.has(heldNoteStack[i].id)) {
+        heldNoteStack.splice(i, 1);
+      }
+    }
+    const existingIds = new Set(heldNoteStack.map((e) => e.id));
+    for (const e of entries) {
+      if (!existingIds.has(e.id)) {
+        heldNoteStack.push({ id: e.id, note: e.note, source: 'qwerty' });
+      }
+    }
+    renderHeldNotesStatus();
+  }
+
+  function updateMidiHeldNoteDisplay(note, isOn) {
+    const id = `m:${note}`;
+    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
+      if (heldNoteStack[i].id === id) heldNoteStack.splice(i, 1);
+    }
+    if (isOn) {
+      heldNoteStack.push({ id, note, source: 'midi' });
+    }
+    renderHeldNotesStatus();
+  }
+
+  function clearMidiHeldNoteDisplay() {
+    let removed = false;
+    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
+      if (heldNoteStack[i].source === 'midi') {
+        heldNoteStack.splice(i, 1);
+        removed = true;
+      }
+    }
+    if (removed) renderHeldNotesStatus();
   }
 
   function syncHeldMidiLeds() {
@@ -602,6 +683,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (bytes.length >= 2 && (bytes[0] & 0xF0) === 0xB0 && (bytes[1] === 120 || bytes[1] === 121 || bytes[1] === 123)) {
         kbdHeldNotes.clear();
         kbdSustainChannel = null;
+        clearMidiHeldNoteDisplay();
         syncHeldMidiLeds();
       }
       if (description) rawLogMidi('tx', description, bytes);
@@ -632,6 +714,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       }
     }
     kbdHeldNotes.clear();
+    clearMidiHeldNoteDisplay();
     if (state.midiOut && kbdSustainChannel !== null) {
       try {
         state.midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
@@ -671,6 +754,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       const note = data[1] & 0x7F;
       const ch = kbdHeldNotes.get(note) ?? state.channel;
       kbdHeldNotes.delete(note);
+      updateMidiHeldNoteDisplay(note, false);
       outBytes = [0x80 | ((ch - 1) & 0x0F), note, data[2] & 0x7F];
     } else if (type === 0x90 && data.length >= 3) {
       const note = data[1] & 0x7F;
@@ -678,9 +762,11 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (vel === 0) {
         const ch = kbdHeldNotes.get(note) ?? state.channel;
         kbdHeldNotes.delete(note);
+        updateMidiHeldNoteDisplay(note, false);
         outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
       } else if (!busy) {
         kbdHeldNotes.set(note, state.channel);
+        updateMidiHeldNoteDisplay(note, true);
         outBytes = [outStatus, note, vel];
       }
     } else if (type === 0xA0 && data.length >= 3) {
@@ -694,6 +780,7 @@ export function createEditorEngine(driver, hostCtx = null) {
         if (cc === 120 || cc === 123) {
           kbdHeldNotes.clear();
           kbdSustainChannel = null;
+          clearMidiHeldNoteDisplay();
           outBytes = [outStatus, cc, val];
         } else if (!busy) {
           if (cc === 64) {
@@ -1454,6 +1541,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       if (info.outChanged) {
         kbdHeldNotes.clear();
         kbdSustainChannel = null;
+        clearMidiHeldNoteDisplay();
         syncHeldMidiLeds();
         cancelParamPush();
         clearEditThrottle();
@@ -1534,6 +1622,7 @@ export function createEditorEngine(driver, hostCtx = null) {
     sendRawMidi,
     setStatus: setActionStatus,
     onActiveChange: syncHeldMidiLeds,
+    onHeldNotesChange: syncQwertyHeldNotes,
     onNotePlayed: (note, vel) => uiApi.onNotePlayed?.(ctx, note, vel),
     isActive,
     isBlockingModalOpen: () => {
@@ -3703,7 +3792,11 @@ export function createEditorEngine(driver, hostCtx = null) {
       clearEditThrottle();
     },
     onSharedMidiMessage: (event) => midiApi.onMidiMessage(ctx, event),
-    onExternalNotePlayed: (note, vel) => uiApi.onNotePlayed?.(ctx, note, vel),
+    onExternalNotePlayed: (note, vel) => {
+      updateMidiHeldNoteDisplay(note, vel > 0);
+      uiApi.onNotePlayed?.(ctx, note, vel);
+    },
+    clearExternalNotes: clearMidiHeldNoteDisplay,
     syncKbdPrefs: ({ kbdPlay, kbdBaseNote }) => {
       if (typeof kbdPlay === 'boolean') {
         state.kbdPlay = kbdPlay;
@@ -3881,6 +3974,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
       }
     }
     kbdHeldNotes.clear();
+    for (const eng of enginesById.values()) eng.clearExternalNotes?.();
     if (midiOut && kbdSustainChannel !== null) {
       try {
         midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
@@ -3944,6 +4038,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
         if (cc === 120 || cc === 123) {
           kbdHeldNotes.clear();
           kbdSustainChannel = null;
+          for (const eng of enginesById.values()) eng.clearExternalNotes?.();
           outBytes = [outStatus, cc, val];
         } else if (!busy) {
           if (cc === 64) kbdSustainChannel = val >= 64 ? channel : null;
@@ -4023,6 +4118,7 @@ export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
       if (info.outChanged) {
         kbdHeldNotes.clear();
         kbdSustainChannel = null;
+        for (const eng of enginesById.values()) eng.clearExternalNotes?.();
         syncHeldMidiLeds();
       }
       if (info.userInitiated) {

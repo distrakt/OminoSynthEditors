@@ -424,5 +424,51 @@ if (JSON.stringify(sentMidi[sentBeforeShared]) !== JSON.stringify([0x94, 64, 99]
 if (!ledIn.classList.contains('ignored')) {
   throw new Error('Shared port failed to trigger From Synth blue (.ignored) LED on unused Note On');
 }
+// Release Note 64 from shared port so action-status starts clean
+midiInPort.onmidimessage({ data: new Uint8Array([0x80, 64, 0]) });
+
+// 7. Held-note display in action-status: Qwerty (amber) + MIDI Keyboard (cyan), stack order, full clear on last release
+const actionStatus = elementsById.get('action-status');
+const statusText = () =>
+  actionStatus.children.length > 0
+    ? actionStatus.children.map((c) => c.textContent).join('')
+    : actionStatus.textContent;
+const statusClasses = () => actionStatus.children.map((c) => c.className);
+
+// Focused <select> must NOT block Qwerty Play and must blur on Qwerty keypress
+kbdSelect.value = 'kbd-1';
+kbdSelect.dispatchEvent({ type: 'change' });
+let kbdBlurred = false;
+kbdSelect.blur = () => { kbdBlurred = true; document.activeElement = null; };
+document.activeElement = kbdSelect;
+
+window.dispatchEvent({ type: 'keydown', key: '/', code: 'Slash', preventDefault() {} }); // C3 (48)
+if (!kbdBlurred) throw new Error('Expected focused <select> to blur when playing Qwerty Play note');
+window.dispatchEvent({ type: 'keydown', key: ';', code: 'Semicolon', preventDefault() {} }); // C#3 (49)
+window.dispatchEvent({ type: 'keydown', key: 'p', code: 'KeyP', preventDefault() {} }); // D3 (50)
+if (statusText() !== '♪ C3 C#3 D3') {
+  throw new Error(`Expected 3 Qwerty notes "♪ C3 C#3 D3", got "${statusText()}"`);
+}
+// External MIDI Keyboard note pushes on the right in cyan while Qwerty notes stay amber
+kbdInPort.onmidimessage({ data: new Uint8Array([0x90, 60, 100]) }); // C4
+if (statusText() !== '♪ C3 C#3 D3 C4') {
+  throw new Error(`Expected mixed stack "♪ C3 C#3 D3 C4", got "${statusText()}"`);
+}
+const mixedCls = statusClasses();
+if (mixedCls[0] !== 'status-note-mixed' || mixedCls[1] !== 'status-note-qwerty' || mixedCls[4] !== 'status-note-midi') {
+  throw new Error(`Unexpected note color classes: ${JSON.stringify(mixedCls)}`);
+}
+// Release all 3 Qwerty notes -> only cyan C4 remains
+window.dispatchEvent({ type: 'keyup', key: ';', code: 'Semicolon' });
+window.dispatchEvent({ type: 'keyup', key: '/', code: 'Slash' });
+window.dispatchEvent({ type: 'keyup', key: 'p', code: 'KeyP' });
+if (statusText() !== '♪ C4' || statusClasses()[0] !== 'status-note-midi') {
+  throw new Error(`Expected cyan MIDI note "♪ C4", got "${statusText()}" (${JSON.stringify(statusClasses())})`);
+}
+// Release last MIDI note -> action-status clears completely (no stuck last note)
+kbdInPort.onmidimessage({ data: new Uint8Array([0x80, 60, 0]) });
+if (statusText() !== '') {
+  throw new Error(`Expected action-status cleared after last note off, got "${statusText()}"`);
+}
 
 print(`JP-8000 BOOT, 2-PKT DT1, DYNAMIC OSC1, UPPER/LOWER, FOLLOW-KNOBS, KEYBOARD THRU & COMPARE PASSED: renderedRows=${totalControls} (60 params + 40 Vel + 40 Rib), sidebarSlots=${slotList.children.length}, ramGroups=${ramSelect.children.length}`);
