@@ -23,21 +23,21 @@ These are completely free, open source, web browser synthesizer patch editors. I
 - [Behringer DeepMind 12](https://distrakt.github.io/WebMidiEditors/DeepMind12/)
 - [Waldorf Blofeld](https://distrakt.github.io/WebMidiEditors/Blofeld/)
 - [Kawai K4/K4r](https://distrakt.github.io/WebMidiEditors/K4r/)
-- [Kawai XD5](https://distrakt.github.io/WebMidiEditors/XD5/)
+- [Kawai XD-5](https://distrakt.github.io/WebMidiEditors/XD5/)
 - [Roland JP-8000](https://distrakt.github.io/WebMidiEditors/JP8000/)
 
 ## Introduction ##
 ![](./images/screenshot1.jpg)
 
-The top banner lets you set the MIDI connections. The main 30 to 40 **Hero** controls are in the main window, all the rest are below in the  **Deep Dive** drawer. While you edit live, you can press A-Z and 0-9 on your computer keyboard to play notes polyphonically. (_So much nicer than a picture of a keyboard!_)
+The top banner lets you set the MIDI connections. The main 30 to 40 **Hero** controls are in the main window, all the rest are below in the  **Deep Dive** drawer. While you edit live, you can press A-Z and 0-9 on your computer keyboard to play notes polyphonically. (_Qwerty Play is so much nicer than a picture of a keyboard!_)
 
-The left sidebar is a __Patch Group__ where you can work on 16-20 patches at a time, associated with a range of slots on the synth. That red dot in right column of dots in the screenshot says, “This patch was edited but not stashed to a slot yet.” It will always warn you before overwriting a slot, fear not. You can save one at a time, or the whole Group. The left column of dots shows which haven’t been updated to your disk file. You don’t have to use a file at all though.
+The left sidebar is a __Patch Group__ where you can work on 16-20 patches at a time, associated with a range of slots on the synth. That red dot in the right column of dots in the screenshot says, “This patch was edited but not stored to a slot yet.” It will always warn you before overwriting a slot, fear not. You can store one at a time, or the whole Group. The left column of dots shows which haven’t been updated to your disk file. You don’t have to use a file at all though.
 
 ## How To Add Your Synth (with ai)
 
 This patch-editing framework has been lovingly crafted by a human who cares about the user experience. To this end, the codebase is rigorously constructed to separate each synth’s driver code from the application’s editor UI and framework. As a result, it is ideally set up for your ai to add your synth.
 
-Here’s how. Get the MIDI reference for your synth, usually an old scanned PDF. Download or fork this repo, and put it on a local directory. Serve it locally. O Mac terminal,  _./run.sh_ will do it. Or _python3 -m http.server 8000_ in your shell of choice.
+Here’s how. Get the MIDI reference manual for your synth, usually an old scanned PDF. Download or fork this repo, and put it on a local directory. Serve it locally. On Mac terminal,  `./run.sh` will do it. Or `python3 -m http.server 8000` in your shell of choice.
 
 And tell your ai this:
 
@@ -51,11 +51,16 @@ It will do a first pass that probably works 90%! The first thing to do is open t
 
 ![](./images/selfTestMenu.jpg)
  
-This generates a complete report of its responses to parameter changes and loads and stores. Errors are usually the result of typos in the synth manual, and sometimes firmware bugs that you may be the first to uncover.
-
-Click **Copy Report** and paste it back to your ai, it will do the rest. After that you can, optionally_ debate with it about screen layout and custom UI elements and all that fun stuff! 
+This generates a complete report of its responses to parameter changes and fetches and stores. Errors are usually the result of typos in the synth manual, and sometimes firmware bugs that you may be the first to uncover.
 
 ![](./images/selfTestRpt.jpg)
+
+Click **Copy Report** and paste it back to your ai, iterate if needed. The main things that come up include:
+
+- Ambiguities in the documentation
+- Timing constraints and throttles
+
+After that you can, _optionally_, debate with it about screen layout and custom UI elements and all that fun stuff! 
 
 ---
 
