@@ -1,6 +1,6 @@
 /**
  * Shared File I/O, Date, Filename & Chrome/Edge File System Access API Helpers
- * Used across all WebMidiEditors synths.
+ * Used across all Omino Synth Editors synths.
  */
 
 export function todayDateString() {
@@ -95,7 +95,7 @@ export function createHandleStore(dbName, storeName = 'handles', activeKey = 'ac
   };
 }
 
-const GROUP_PICKER_ID = 'webmidi-editors-groups';
+const GROUP_PICKER_ID = 'omino-synth-editors-groups';
 
 export async function writeBytesToHandle(handle, data) {
   const perm = await handle.queryPermission({ mode: 'readwrite' });

@@ -154,7 +154,7 @@ function buildModMatrixControls(ctx) {
 
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-matrix1000',
+    windowName: 'omino-synth-editor-matrix1000',
     synthName: 'Matrix-1000',
     hostSynthName: 'Oberheim Matrix-1000',
     filePrefix: 'matrix1000',

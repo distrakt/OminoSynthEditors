@@ -1,6 +1,6 @@
 /**
  * Shared Patch Group File I/O Controller (.json / .syx Open, Save, Save As, Export .syx)
- * Used across all WebMidiEditors synths.
+ * Used across all Omino Synth Editors synths.
  */
 
 import {

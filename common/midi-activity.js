@@ -9,7 +9,7 @@
 
 import { midiNoteName } from './kbd-play.js';
 
-const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
+const GLOBAL_KBD_PORT_STORAGE_KEY = 'omino-synth-editors-kbd-in-v1';
 const KBD_PERF_CCS = new Set([1, 2, 4, 7, 10, 11, 64, 66, 67, 120, 121, 123]);
 
 export function loadGlobalKbdPortName() {

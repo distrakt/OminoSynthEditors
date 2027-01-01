@@ -76,4 +76,4 @@ python3 "$TESTS_DIR/verify_fb01_dom.py"
 "$JSC" -m "$TESTS_DIR/test_boot_jp8000.mjs"
 "$JSC" -m "$TESTS_DIR/test_boot_fb01.mjs"
 
-echo "ALL WEB MIDI EDITORS VERIFICATION SUITES PASSED."
+echo "ALL OMINO SYNTH EDITORS VERIFICATION SUITES PASSED."

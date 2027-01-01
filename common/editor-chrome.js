@@ -266,7 +266,7 @@ function renderSetupGuideDialogHtml(meta, chrome) {
           </label>
         </div>
         <div class="modal-footer-split">
-          <a class="btn btn-subtle" href="./${esc(specFile)}#sec-2" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+          <a class="btn btn-subtle" href="./${esc(specFile)}#sec-2" target="omino-synth-spec-${esc(filePrefix)}">Open MIDI Spec</a>
           <button type="button" id="btn-setup-close" class="btn btn-primary">Got It</button>
         </div>
       </div>
@@ -369,9 +369,9 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
             <span class="badge-caret" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
           </summary>
           <div class="badge-menu-popover" role="menu">
-            <a class="badge-menu-item" role="menuitem" href="../index.html" target="webmidi-editors-index">All Editors</a>
+            <a class="badge-menu-item" role="menuitem" href="../index.html" target="omino-synth-editors-index">All Editors</a>
             ${setupMenuItemHtml}
-            <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="webmidi-spec-${esc(filePrefix)}">Open MIDI Spec</a>
+            <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="omino-synth-spec-${esc(filePrefix)}">Open MIDI Spec</a>
             <div class="badge-menu-divider" role="separator"></div>
             <button type="button" id="btn-open-selftest" class="badge-menu-item" role="menuitem">Run Hardware Self-Test…</button>
             <div id="badge-menu-version" class="badge-menu-meta hidden" aria-label="Loaded script timestamp"></div>

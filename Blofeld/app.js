@@ -558,7 +558,7 @@ function handleIncomingSNDP(ctx, msg) {
 // ==================== ENGINE DRIVER ====================
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-blofeld',
+    windowName: 'omino-synth-editor-blofeld',
     synthName: 'Blofeld',
     hostSynthName: 'Waldorf Blofeld',
     filePrefix: 'blofeld',

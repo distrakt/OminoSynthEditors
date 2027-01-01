@@ -213,7 +213,7 @@ function refreshHeroPillsAndSummary(ctx, active = ctx.displayedPatch()) {
 // ==================== ENGINE DRIVER ====================
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-k4r',
+    windowName: 'omino-synth-editor-k4r',
     synthName: 'K4r',
     hostSynthName: 'Kawai K4 / K4r',
     filePrefix: 'k4r',

@@ -65,7 +65,7 @@ function ensureMaxMidiEnabled(ctx) {
 
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-max',
+    windowName: 'omino-synth-editor-max',
     synthName: 'MAX',
     hostSynthName: 'Sequential Circuits MAX',
     filePrefix: 'max',

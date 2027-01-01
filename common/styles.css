@@ -1,5 +1,5 @@
 /**
- * WebMidiEditors — Shared Hardware Theme & Component Styles
+ * Omino Synth Editors — Shared Hardware Theme & Component Styles
  * Used by Sequential Circuits MAX, Oberheim Matrix-1000, and future editors.
  */
 
@@ -3238,6 +3238,11 @@ input[type="range"].max-slider.has-thumb-glyph::-moz-range-thumb:active {
 .chassis-intro {
   margin-top: 16px;
   overflow: hidden;
+}
+
+.brand-badge-om {
+  font-size: 16px;
+  letter-spacing: 0.05em;
 }
 
 .brand-badge-amber {

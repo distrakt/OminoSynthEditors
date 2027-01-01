@@ -294,8 +294,8 @@ if (kbdSelect.value !== '') throw new Error(`Expected Keyboard unselected on boo
 // Select Master Keyboard -> persists globally across all editors
 kbdSelect.value = 'kbd-1';
 kbdSelect.dispatchEvent({ type: 'change' });
-if (storage.get('webmidi-editors-kbd-in-v1') !== 'Master Keyboard') {
-  throw new Error(`Expected global kbd pref "Master Keyboard", got "${storage.get('webmidi-editors-kbd-in-v1')}"`);
+if (storage.get('omino-synth-editors-kbd-in-v1') !== 'Master Keyboard') {
+  throw new Error(`Expected global kbd pref "Master Keyboard", got "${storage.get('omino-synth-editors-kbd-in-v1')}"`);
 }
 
 // Switch target channel to Ch 5

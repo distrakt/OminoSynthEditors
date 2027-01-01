@@ -18,11 +18,11 @@
           <p class="spec-subtitle">25-Voice Wavetable &amp; Virtual Analog Synthesizer (2008)</p>
         </div>
         <div class="spec-header-actions">
-          <a class="spec-back-link" href="./index.html" target="webmidi-editor-blofeld">Open Editor</a>
-          <a class="spec-back-link" href="../index.html" target="webmidi-editors-index">All Synths</a>
+          <a class="spec-back-link" href="./index.html" target="omino-synth-editor-blofeld">Open Editor</a>
+          <a class="spec-back-link" href="../index.html" target="omino-synth-editors-index">All Synths</a>
         </div>
       </div>
-      <div class="spec-meta-row"><span><strong>Source:</strong> Waldorf Blofeld SysEx Specification v1.04 &amp; Owner&#x27;s Manual</span><span><strong>Verified:</strong> Real Blofeld hardware &amp; WebMidiEditors codec</span></div>
+      <div class="spec-meta-row"><span><strong>Source:</strong> Waldorf Blofeld SysEx Specification v1.04 &amp; Owner&#x27;s Manual</span><span><strong>Verified:</strong> Real Blofeld hardware &amp; Omino Synth Editors codec</span></div>
     </header>
     <div class="spec-body">
       <div class="spec-facts"><div class="fact-card"><div class="fact-label">Mfr / Model ID</div><div class="fact-value">3EH / 13H (Waldorf)</div><div class="fact-sub">Device ID 7FH = broadcast</div></div><div class="fact-card"><div class="fact-label">Memory</div><div class="fact-value">1,024 Slots (A001–H128)</div><div class="fact-sub">8 banks × 128 · CC 32 = 0..7</div></div><div class="fact-card"><div class="fact-label">Edit Buffer</div><div class="fact-value">Yes — SNDD 7F 00</div><div class="fact-sub">392B live dump + 10B SNDP edits</div></div><div class="fact-card"><div class="fact-label">Live Edit</div><div class="fact-value">10B SysEx SNDP (20H)</div><div class="fact-sub">Bidirectional (supports Follow Knobs)</div></div><div class="fact-card"><div class="fact-label">Patch Payload</div><div class="fact-value">383B 7-bit → 392B SysEx</div><div class="fact-sub">Unpacked 7-bit + sum&amp;7FH (7FH wild)</div></div><div class="fact-card"><div class="fact-label">Pacing</div><div class="fact-value">180 ms fetch / 260 ms store</div><div class="fact-sub">Critical for reliable bulk transfers</div></div></div>
@@ -222,7 +222,7 @@ F0 3E 13 7F 10 7F 00 00 40 40 40 42 60 00 00 02
 
 </section>
       <footer class="spec-footer">
-        <span>WebMidiEditors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
+        <span>Omino Synth Editors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
         <span>Print-friendly (Cmd/Ctrl+P) &middot; Zero JS &middot; Static HTML</span>
       </footer>
     </div>

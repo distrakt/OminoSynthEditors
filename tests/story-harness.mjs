@@ -1,5 +1,5 @@
 /**
- * Shared Executable User-Story Harness for WebMidiEditors tests.
+ * Shared Executable User-Story Harness for Omino Synth Editors tests.
  *
  * Any test file can import { createStorySuite } and wrap user-facing assertions
  * in story(title, why, fn) — capturing "what were we thinking?" right next to

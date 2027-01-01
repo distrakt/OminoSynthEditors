@@ -482,7 +482,7 @@ async function commitRamBankToHardware(ctx, bank, header, voices, label) {
 // ==================== ENGINE DRIVER ====================
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-fb01',
+    windowName: 'omino-synth-editor-fb01',
     synthName: 'FB-01',
     hostSynthName: 'Yamaha FB-01',
     filePrefix: 'fb01',

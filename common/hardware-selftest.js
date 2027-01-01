@@ -1460,7 +1460,7 @@ export function createSelfTestRunner(env) {
     // ---------- main
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    add('WEBMIDI EDITORS HARDWARE SELF-TEST');
+    add('OMINO SYNTH EDITORS HARDWARE SELF-TEST');
     add(`Synth: ${env.synthName}   Date: ${stamp}   Channel: ${env.info?.channel ?? env.channel()}`);
     if (env.info?.build) add(`Loaded: ${env.info.build}`);
     add(`Port out: ${env.info?.portOut || '-'}  Port in: ${env.info?.portIn || '-'}`);

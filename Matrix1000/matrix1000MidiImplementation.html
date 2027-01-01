@@ -18,11 +18,11 @@
           <p class="spec-subtitle">6-Voice Analog Rack Synthesizer (CEM3396 · 1988)</p>
         </div>
         <div class="spec-header-actions">
-          <a class="spec-back-link" href="./index.html" target="webmidi-editor-matrix1000">Open Editor</a>
-          <a class="spec-back-link" href="../index.html" target="webmidi-editors-index">All Synths</a>
+          <a class="spec-back-link" href="./index.html" target="omino-synth-editor-matrix1000">Open Editor</a>
+          <a class="spec-back-link" href="../index.html" target="omino-synth-editors-index">All Synths</a>
         </div>
       </div>
-      <div class="spec-meta-row"><span><strong>Source:</strong> Matrix-1000 Owner&#x27;s Manual (2nd Ed., July 1988, pp. 42–53)</span><span><strong>Verified:</strong> Real Matrix-1000 hardware &amp; WebMidiEditors codec</span></div>
+      <div class="spec-meta-row"><span><strong>Source:</strong> Matrix-1000 Owner&#x27;s Manual (2nd Ed., July 1988, pp. 42–53)</span><span><strong>Verified:</strong> Real Matrix-1000 hardware &amp; Omino Synth Editors codec</span></div>
     </header>
     <div class="spec-body">
       <div class="spec-facts"><div class="fact-card"><div class="fact-label">Mfr / Device ID</div><div class="fact-value">10H / 06H (Oberheim)</div><div class="fact-sub">Shared protocol with Matrix-6/6R</div></div><div class="fact-card"><div class="fact-label">Memory</div><div class="fact-value">200 RAM + 800 ROM</div><div class="fact-sub">Banks 0–1 RAM · Banks 2–9 ROM</div></div><div class="fact-card"><div class="fact-label">Edit Buffer</div><div class="fact-value">Yes — Opcode 0DH</div><div class="fact-sub">275B live dump + 06H/0BH param edits</div></div><div class="fact-card"><div class="fact-label">Live Edit</div><div class="fact-value">SysEx 06H &amp; 0BH</div><div class="fact-sub">Channel-agnostic; 35 ms throttle</div></div><div class="fact-card"><div class="fact-label">Patch Payload</div><div class="fact-value">134B raw → 275B SysEx</div><div class="fact-sub">268 LS-first nibbles + 7-bit sum</div></div><div class="fact-card"><div class="fact-label">Bank Select</div><div class="fact-value">SysEx 0AH &lt;0..9&gt;</div><div class="fact-sub">Required before 01H Store / 04H Req</div></div></div>
@@ -207,7 +207,7 @@ F0 10 06 0D 00 09 00 0E 00 09 00 04 01 00 02 03
 
 </section>
       <footer class="spec-footer">
-        <span>WebMidiEditors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
+        <span>Omino Synth Editors &mdash; Standardized MIDI Implementation &amp; Field Guide</span>
         <span>Print-friendly (Cmd/Ctrl+P) &middot; Zero JS &middot; Static HTML</span>
       </footer>
     </div>

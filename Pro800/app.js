@@ -429,7 +429,7 @@ function handleIncomingCC(ctx, ccNum, ccVal) {
 
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-pro800',
+    windowName: 'omino-synth-editor-pro800',
     synthName: 'Pro-800',
     hostSynthName: 'Behringer Pro-800',
     filePrefix: 'pro800',

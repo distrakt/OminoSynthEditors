@@ -533,7 +533,7 @@ function applyIncomingNrpn(ctx, nrpnId, rawVal) {
 // ==================== ENGINE DRIVER ====================
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-deepmind12',
+    windowName: 'omino-synth-editor-deepmind12',
     synthName: 'DeepMind 12',
     hostSynthName: 'Behringer DeepMind 12',
     filePrefix: 'deepmind12',

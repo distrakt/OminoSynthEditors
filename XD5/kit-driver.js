@@ -690,7 +690,7 @@ export function createKitDriver({ getSingleName }) {
 
   return {
     meta: {
-      windowName: 'webmidi-editor-xd5',
+      windowName: 'omino-synth-editor-xd5',
       synthName: 'XD-5',
       hostSynthName: 'Kawai XD-5',
       filePrefix: 'xd5-kits',

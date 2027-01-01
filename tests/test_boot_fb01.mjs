@@ -200,7 +200,7 @@ await import('../FB01/app.js');
 for (let i = 0; i < 12; i++) await Promise.resolve();
 
 // 1. Boot sanity: window.name, algorithm SVG, Carrier/Modulator classes, 7 fetch banks & 2 store banks
-assert(window.name === 'webmidi-editor-fb01', `Expected window.name=webmidi-editor-fb01, got ${window.name}`);
+assert(window.name === 'omino-synth-editor-fb01', `Expected window.name=omino-synth-editor-fb01, got ${window.name}`);
 assert(elementsById.get('svg-fb01-alg').innerHTML.includes('OP4'), 'Algorithm SVG not rendered on boot');
 assert(elementsById.get('subpanel-op1').classList.contains('subpanel-amp'), 'Init Alg 5: OP1 must be Carrier (green)');
 assert(elementsById.get('subpanel-op3').classList.contains('subpanel-amp'), 'Init Alg 5: OP3 must be Carrier (green)');

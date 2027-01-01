@@ -1,4 +1,4 @@
-# Web MIDI Editors
+# Omino Synth Editors
 
 ![Web MIDI: Chrome | Edge](https://img.shields.io/badge/Web_MIDI-Chrome_%7C_Edge-blue?logo=midi&logoColor=white)
 
@@ -16,15 +16,15 @@ These are completely free, open source, web browser synthesizer patch editors. I
   - In the mission of visual friendliness, we use abundant screen space.
 
 ## Try it! ##
-**[Launcher for all editors →](https://distrakt.github.io/WebMidiEditors/)**
-- [Sequential Circuits MAX](https://distrakt.github.io/WebMidiEditors/Max/)
-- [Oberheim Matrix-1000](https://distrakt.github.io/WebMidiEditors/Matrix1000/)
-- [Behringer Pro-800](https://distrakt.github.io/WebMidiEditors/Pro800/)
-- [Behringer DeepMind 12](https://distrakt.github.io/WebMidiEditors/DeepMind12/)
-- [Waldorf Blofeld](https://distrakt.github.io/WebMidiEditors/Blofeld/)
-- [Kawai K4/K4r](https://distrakt.github.io/WebMidiEditors/K4r/)
-- [Kawai XD-5](https://distrakt.github.io/WebMidiEditors/XD5/)
-- [Roland JP-8000](https://distrakt.github.io/WebMidiEditors/JP8000/)
+**[Launcher for all editors →](https://distrakt.github.io/OminoSynthEditors/)**
+- [Sequential Circuits MAX](https://distrakt.github.io/OminoSynthEditors/Max/)
+- [Oberheim Matrix-1000](https://distrakt.github.io/OminoSynthEditors/Matrix1000/)
+- [Behringer Pro-800](https://distrakt.github.io/OminoSynthEditors/Pro800/)
+- [Behringer DeepMind 12](https://distrakt.github.io/OminoSynthEditors/DeepMind12/)
+- [Waldorf Blofeld](https://distrakt.github.io/OminoSynthEditors/Blofeld/)
+- [Kawai K4/K4r](https://distrakt.github.io/OminoSynthEditors/K4r/)
+- [Kawai XD-5](https://distrakt.github.io/OminoSynthEditors/XD5/)
+- [Roland JP-8000](https://distrakt.github.io/OminoSynthEditors/JP8000/)
 
 ## Introduction ##
 ![](./images/screenshot1.jpg)

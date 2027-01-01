@@ -1,4 +1,4 @@
-# WebMidiEditors — Design Guidelines & Architecture
+# Omino Synth Editors — Design Guidelines & Architecture
 
 > **Rule tags:** **[MUST]** = breaks behavior, contracts, or data and should be enforced by a test; **[SHOULD]** = design preference or consistency, documented with its reason. Untagged text is descriptive.
 
@@ -24,7 +24,7 @@ The **driver contract** (`tests/driver-contract.mjs`) is the stable boundary bet
   - `webmidi-host.js`, `file-io.js`, `kbd-play.js`, `dialogs.js`, `ui-helpers.js`, `styles.css`, `spec.css`.
 - **Per-synth folder layout:** `<Synth>/index.html` (~14-line `<div id="editor-root"></div>` shell), `<Synth>/<synth>-midi.js`, `<Synth>/bank-store.js`, `<Synth>/app.js`, and `<Synth>/<synth>MidiImplementation.html` (8 sections `#sec-1`..`#sec-8` using `../common/spec.css`, including `#sec-cc` `5b. Sequencing & Expression CCs`).
 - **[MUST] Widget-agnostic `<synth>-midi.js` boundary:** Keep the complete canonical `PARAMETERS` schema (including custom-table params with `customUi: true`, `wireKey`, `byte`, `isActive`, `transport`), generic `getParamValue` / `setParamValue` accessors, and pure patch-explicit encoders (`encodeParamMessages`, `encodePatchSysEx`, `decodePatchSysEx`) strictly inside `<synth>-midi.js` with zero DOM/browser dependencies. Litmus test: `<synth>-midi.js` alone can power a headless CLI editor.
-- **Root launcher (`index.html`):** Pure HTML (no inline CSS/JS) with single-click `.launcher-card-link` rows (`target="webmidi-editor-<synth>"`, matching `window.name` in each editor; no `<details>` dropdowns on the zero-JS launcher) plus a collapsible Introduction rack.
+- **Root launcher (`index.html`):** Pure HTML (no inline CSS/JS) with single-click `.launcher-card-link` rows (`target="omino-synth-editor-<synth>"`, matching `window.name` in each editor; no `<details>` dropdowns on the zero-JS launcher) plus a collapsible Introduction rack.
 - **[MUST] Verification & staging workflow:** Run `bash tests/run_all.sh` after edits (its script is the authoritative list of suites). Explicitly list any newly created files in your reply so they aren't missed when staging (`git add` / `svn add`).
 - **[SHOULD] File size budget:** Aim for ≤ 1500 lines per `.js`/`.mjs` file. Group related shared utilites in reasonable places. Manage complexity, not a hard policy.  `styles.css` is exempt but should be split by area when practical.
 

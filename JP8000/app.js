@@ -297,7 +297,7 @@ function applyIncomingDt1Payload(ctx, startOffset, payload) {
 // ==================== ENGINE DRIVER ====================
 const engine = createEditorEngine({
   meta: {
-    windowName: 'webmidi-editor-jp8000',
+    windowName: 'omino-synth-editor-jp8000',
     synthName: 'JP-8000',
     hostSynthName: 'Roland JP-8000',
     filePrefix: 'jp8000',

@@ -1,7 +1,7 @@
 /**
  * Shared Synth-Agnostic Editor Engine
  *
- * Owns the common editor shell lifecycle across all WebMidiEditors synths:
+ * Owns the common editor shell lifecycle across all Omino Synth Editors synths:
  * Web MIDI host, preferences & scratch persistence, parameter controls,
  * envelope SVG previews, Compare A/B & Revert, Copy/Paste, Init/Randomize,
  * single & multi-patch .syx I/O, Patch Group sidebar, Document <-> Disk file I/O,
