@@ -654,13 +654,61 @@ html, body {
 
 .dialog-hint {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .dialog-hint.dialog-warn {
   color: var(--sci-amber);
+}
+
+.dialog-body {
+  padding: 18px 20px;
+  gap: 12px;
+}
+
+.dialog-lead {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.dialog-lead strong,
+.dialog-meta strong,
+.dialog-callout strong,
+.dialog-subnote strong {
+  font-weight: 600;
+  color: #fff;
+}
+
+.dialog-meta {
+  margin: -4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.dialog-callout {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 159, 36, 0.35);
+  background: rgba(255, 159, 36, 0.08);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.dialog-callout strong {
+  color: var(--sci-amber);
+}
+
+.dialog-subnote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .setup-guide-section {
@@ -751,6 +799,10 @@ html, body {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.modal-footer-split > .modal-footer-group:last-child {
+  margin-left: auto;
 }
 
 .divider {
@@ -1633,6 +1685,16 @@ html, body {
 .slot-dot.virgin {
   background: #4e5668;
   box-shadow: none;
+}
+
+.slot-dot.checking {
+  background: var(--sci-amber);
+  box-shadow: 0 0 6px var(--sci-amber-glow);
+}
+
+.bank-slot-list.alt-force-store .slot-dot-synth .slot-dot {
+  background: #e01e2b;
+  box-shadow: 0 0 0 2px rgba(255, 92, 102, 0.72), 0 0 8px rgba(235, 34, 48, 0.65);
 }
 
 .dialog-check-row {
@@ -3621,16 +3683,6 @@ input[type="range"].max-slider.has-thumb-glyph::-moz-range-thumb:active {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.selftest-warning {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 159, 36, 0.35);
-  background: rgba(255, 159, 36, 0.08);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-primary);
 }
 
 .selftest-warning p {

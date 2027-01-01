@@ -253,10 +253,10 @@ function renderSetupGuideDialogHtml(meta, chrome) {
           <p class="modal-subtitle">${esc(setupGuide.intro || `Check these settings on your ${synthName} before editing or storing patches.`)}</p>
         </div>
       </div>
-      <div class="stash-body">
+      <div class="stash-body dialog-body">
         ${setupActionsHtml}
         ${setupNotesHtml}
-        <p class="dialog-hint setup-guide-reopen">You can read this again anytime from the <strong>${esc(chrome.brandBadge)} &#9662;</strong> badge at the top left.</p>
+        <p class="dialog-subnote setup-guide-reopen">You can read this again anytime from the <strong>${esc(chrome.brandBadge)} &#9662;</strong> badge at the top left.</p>
       </div>
       <div class="modal-footer-stack">
         <div class="modal-footer-check">
@@ -287,7 +287,7 @@ function renderSelfTestDialogHtml(meta) {
       </div>
       <div class="stash-body selftest-body">
         <div id="selftest-options-panel" class="selftest-options">
-          <div class="selftest-warning">
+          <div class="dialog-callout selftest-warning">
             <p id="selftest-slots-note" class="selftest-warning-lead"></p>
             <p>Lower synth volume first. Sounds will play, unsaved edit-buffer changes on the synth will be lost, and the selected user slots will be overwritten. We will try to restore those slots when finished, <strong>but make your own backup first</strong>. Keep this browser tab focused while running.</p>
           </div>
@@ -774,11 +774,11 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
               )}</p>
             </div>
           </div>
-          <div class="stash-body">
+          <div class="stash-body dialog-body">
             ${storeGroupRangeHtml}
-            <p id="store-group-summary" class="dialog-hint"></p>
-            <p id="store-group-scratch-note" class="dialog-hint dialog-warn hidden"></p>
-            ${chrome.storeGroupDialog?.hintHtml ? `<p class="dialog-hint">${chrome.storeGroupDialog.hintHtml}</p>` : ''}
+            <p id="store-group-summary" class="dialog-lead"></p>
+            <p id="store-group-scratch-note" class="dialog-callout hidden"></p>
+            ${chrome.storeGroupDialog?.hintHtml ? `<p class="dialog-subnote">${chrome.storeGroupDialog.hintHtml}</p>` : ''}
           </div>
           <div class="modal-footer">
             <button type="button" id="btn-store-group-cancel" class="btn btn-subtle">Cancel</button>
@@ -796,13 +796,13 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
           <p class="modal-subtitle">${esc(storeCfg.subtitle || '')}</p>
         </div>
       </div>
-      <div class="stash-body">
+      <div class="stash-body dialog-body">
         ${storePickerHtml}
         <div class="control-group">
           <label for="store-name-input">${esc(chrome.patchNameLabel || 'Patch Name')}</label>
           <input type="text" id="store-name-input" class="text-input" maxlength="40" placeholder="Untitled" />
         </div>
-        ${storeCfg.hintHtml ? `<p class="dialog-hint">${storeCfg.hintHtml}</p>` : ''}
+        ${storeCfg.hintHtml ? `<p class="dialog-subnote">${storeCfg.hintHtml}</p>` : ''}
       </div>
       <div class="modal-footer-stack">
         <div class="modal-footer-check">
@@ -829,14 +829,16 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
           <h2>${esc(fetchCfg.title || `Fetch from ${synthName}`)}</h2>
           <p class="modal-subtitle">${esc(fetchCfg.subtitle || '')}</p>
         </div>
-        <button type="button" id="btn-fetch-close" class="btn btn-subtle">Close</button>
       </div>
-      <div class="stash-body">
+      <div class="stash-body dialog-body">
         ${fetchPickerHtml}
       </div>
       <div class="modal-footer-split">
         ${fetchFooterLeftHtml}
-        <button type="button" id="btn-fetch-confirm" class="btn btn-primary">Fetch into Scratch</button>
+        <div class="modal-footer-group">
+          <button type="button" id="btn-fetch-close" class="btn btn-subtle">Cancel</button>
+          <button type="button" id="btn-fetch-confirm" class="btn btn-primary">Fetch into Scratch</button>
+        </div>
       </div>
     </div>
   </dialog>
@@ -849,9 +851,11 @@ function renderPaneDialogsHtml(driver, idPrefix = '') {
           <h2>Unsaved Scratch Changes</h2>
         </div>
       </div>
-      <div class="stash-body">
-        <p class="dialog-hint" data-role="unsaved-msg"></p>
-        <p class="dialog-hint dialog-warn hidden" data-role="unsaved-note"></p>
+      <div class="stash-body dialog-body">
+        <p class="dialog-lead" data-role="unsaved-msg"></p>
+        <p class="dialog-meta hidden" data-role="unsaved-detail"></p>
+        <div class="dialog-callout hidden" data-role="unsaved-note"></div>
+        <p class="dialog-subnote hidden" data-role="unsaved-hint"></p>
       </div>
       <div class="modal-footer-stack">
         <div class="modal-footer-check hidden" data-role="unsaved-check-row">

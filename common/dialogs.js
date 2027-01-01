@@ -9,10 +9,77 @@
 
 import { hasUnsavedGroupWork } from './group-sidebar.js';
 
+export function b(text) {
+  return { strong: String(text ?? '') };
+}
+
+export function rich(strings, ...values) {
+  const parts = [];
+  for (let i = 0; i < strings.length; i++) {
+    if (strings[i]) parts.push(strings[i]);
+    if (i < values.length) {
+      const v = values[i];
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (item !== null && item !== undefined && item !== '') parts.push(item);
+        }
+      } else if (v !== null && v !== undefined && v !== '') {
+        parts.push(v);
+      }
+    }
+  }
+  return parts;
+}
+
+export function richTextToPlain(content) {
+  if (!content) return '';
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') return String(part.strong ?? part.code ?? part.text ?? '');
+        return '';
+      })
+      .join('');
+  }
+  return String(content);
+}
+
+function renderRichText(el, content) {
+  if (!el) return;
+  if (!content) {
+    el.textContent = '';
+    return;
+  }
+  if (typeof content === 'string' || !Array.isArray(content) || typeof document === 'undefined' || !document.createElement) {
+    el.textContent = richTextToPlain(content);
+    return;
+  }
+  el.textContent = '';
+  for (const part of content) {
+    if (typeof part === 'string') {
+      if (part) el.appendChild(document.createTextNode(part));
+    } else if (part && typeof part === 'object' && part.strong !== undefined) {
+      const strongEl = document.createElement('strong');
+      strongEl.textContent = String(part.strong);
+      el.appendChild(strongEl);
+    } else if (part && typeof part === 'object' && part.code !== undefined) {
+      const codeEl = document.createElement('code');
+      codeEl.textContent = String(part.code);
+      el.appendChild(codeEl);
+    } else if (part && typeof part === 'object' && part.text !== undefined) {
+      el.appendChild(document.createTextNode(String(part.text)));
+    }
+  }
+}
+
 export function createUnsavedDialog(dialogEl) {
   const titleEl = dialogEl.querySelector('.modal-header h2');
   const msgEl = dialogEl.querySelector('[data-role="unsaved-msg"]');
+  const detailEl = dialogEl.querySelector('[data-role="unsaved-detail"]');
   const noteEl = dialogEl.querySelector('[data-role="unsaved-note"]');
+  const hintEl = dialogEl.querySelector('[data-role="unsaved-hint"]');
   const btnStoreOrigin = dialogEl.querySelector('[data-action="store-origin"]');
   const btnStoreAs = dialogEl.querySelector('[data-action="store-as"]');
   const btnDiscard = dialogEl.querySelector('[data-action="discard"]');
@@ -24,26 +91,51 @@ export function createUnsavedDialog(dialogEl) {
   return function promptUnsaved({
     title = 'Unsaved Scratch Changes',
     message = null,
+    detail = null,
     note = null,
+    hint = null,
     originLabel = '',
     writableOriginLabel = null,
     nextActionLabel = 'switch patches',
     primaryLabel = null,
     secondaryLabel = 'Store To…',
     discardLabel = 'Discard Changes',
+    cancelLabel = 'Cancel',
     checkbox = null,
   }) {
     return new Promise((resolve) => {
       if (titleEl) titleEl.textContent = title;
-      msgEl.textContent =
+      renderRichText(
+        msgEl,
         message ||
-        `Scratch patch (${originLabel}) has unsaved edits. What would you like to do before you ${nextActionLabel}?`;
+          rich`Scratch patch (${b(originLabel)}) has unsaved edits. What would you like to do before you ${nextActionLabel}?`
+      );
+      if (detailEl) {
+        renderRichText(detailEl, detail);
+        detailEl.classList.toggle('hidden', !detail);
+      }
       if (noteEl) {
-        noteEl.textContent = note || '';
+        renderRichText(noteEl, note);
         noteEl.classList.toggle('hidden', !note);
       }
+      if (hintEl) {
+        renderRichText(hintEl, hint);
+        hintEl.classList.toggle('hidden', !hint);
+      }
 
-      btnDiscard.textContent = discardLabel;
+      if (discardLabel) {
+        btnDiscard.textContent = discardLabel;
+        btnDiscard.classList.remove('hidden');
+      } else {
+        btnDiscard.classList.add('hidden');
+      }
+
+      if (cancelLabel) {
+        btnCancel.textContent = cancelLabel;
+        btnCancel.classList.remove('hidden');
+      } else {
+        btnCancel.classList.add('hidden');
+      }
 
       const resolvedPrimary = primaryLabel ?? (writableOriginLabel ? `Store to ${writableOriginLabel}` : null);
       if (resolvedPrimary) {
@@ -199,13 +291,14 @@ export function createUnsavedGuards(promptUnsaved, config) {
       return true;
     }
 
+    const docLabel = getGroupDocLabel();
     const message = linked
-      ? `Group "${getGroupDocLabel()}" has unsaved changes. Save to disk before you ${nextActionLabel}?`
-      : `Group "${getGroupDocLabel()}" has not been saved to disk. Save before you ${nextActionLabel}?`;
+      ? rich`Group ${b(docLabel)} has unsaved changes. Save to disk before you ${nextActionLabel}?`
+      : rich`Group ${b(docLabel)} has not been saved to disk. Save before you ${nextActionLabel}?`;
 
     const note =
       unsyncedCount > 0
-        ? `Note: ${unsyncedCount === 1 ? '1 slot is' : `${unsyncedCount} slots are`} not stored on ${synthName} (Cancel to store first).`
+        ? rich`${b(unsyncedCount === 1 ? '1 slot' : `${unsyncedCount} slots`)} ${unsyncedCount === 1 ? 'is' : 'are'} not stored on ${synthName} — click ${b('Cancel')} to store first.`
         : null;
 
     const choice = await promptUnsaved({
@@ -232,7 +325,7 @@ export function createUnsavedGuards(promptUnsaved, config) {
     const code = inGroup ? writable.code : null;
     const choice = await promptUnsaved({
       title: 'Unsaved Scratch Edits',
-      message: `Scratch patch (${getOriginLabel()}) has unsaved edits. Include them in the group before saving to disk?`,
+      message: rich`Scratch patch (${b(getOriginLabel())}) has unsaved edits. Include them in the group before saving to disk?`,
       primaryLabel: code ? `Save in Group ${code} & Disk` : null,
       secondaryLabel: null,
       discardLabel: 'Save Without Scratch',
@@ -246,10 +339,12 @@ export function createUnsavedGuards(promptUnsaved, config) {
   }
 
   async function confirmClearSlot(code, slotName = '') {
-    const label = slotName ? `${code} (${slotName})` : code;
     const choice = await promptUnsaved({
       title: 'Clear Group Slot',
-      message: `Replace Group slot ${label} with /silent? (${synthName} slot is unchanged until you Store.)`,
+      message: slotName
+        ? rich`Replace Group slot ${b(code)} (${b(slotName)}) with ${b('/silent')}?`
+        : rich`Replace Group slot ${b(code)} with ${b('/silent')}?`,
+      hint: rich`${synthName} slot ${b(code)} is unchanged until you Store.`,
       primaryLabel: null,
       secondaryLabel: null,
       discardLabel: 'Clear to /silent',
@@ -261,8 +356,11 @@ export function createUnsavedGuards(promptUnsaved, config) {
     const choice = await promptUnsaved({
       title: groupCode ? 'Replace Group Slot?' : 'Replace Scratch Patch?',
       message: groupCode
-        ? `Replace Group slot ${groupCode} ("${patchName}") with ${targetLabel}? (${synthName} slot is unchanged until you Store.)`
-        : `Replace "${patchName}" in Scratch with ${targetLabel}? (${synthName} slot is unchanged until you Store.)`,
+        ? rich`Replace Group slot ${b(groupCode)} (${b(patchName)}) with ${b(targetLabel)}?`
+        : rich`Replace ${b(patchName)} in your scratch patch with ${b(targetLabel)}?`,
+      hint: groupCode
+        ? rich`${synthName} slot ${b(groupCode)} is unchanged until you Store.`
+        : `${synthName} slots are unchanged until you Store.`,
       primaryLabel: null,
       secondaryLabel: null,
       discardLabel: `Load ${targetLabel}`,
@@ -271,10 +369,12 @@ export function createUnsavedGuards(promptUnsaved, config) {
   }
 
   async function confirmReplaceSlotFromFetch(code, slotName = '') {
-    const label = slotName ? `${code} ("${slotName}")` : code;
     const choice = await promptUnsaved({
       title: 'Replace Group Slot?',
-      message: `Group slot ${label} is not stored on ${synthName}. Replace it by fetching ${code} from ${synthName}?`,
+      message: slotName
+        ? rich`Group slot ${b(code)} (${b(slotName)}) is not stored on ${synthName}. Replace it by fetching ${b(code)} from ${synthName}?`
+        : rich`Group slot ${b(code)} is not stored on ${synthName}. Replace it by fetching ${b(code)} from ${synthName}?`,
+      hint: rich`Leaves ${synthName} slot ${b(code)} unchanged.`,
       primaryLabel: null,
       secondaryLabel: null,
       discardLabel: `Fetch ← ${code}`,
@@ -285,7 +385,9 @@ export function createUnsavedGuards(promptUnsaved, config) {
   async function confirmRevertFile(fileName) {
     const choice = await promptUnsaved({
       title: 'Revert to Saved File?',
-      message: `Revert "${fileName}" to the last saved copy on disk? All unsaved Group and Scratch changes will be lost. (${synthName} slots are unchanged.)`,
+      message: rich`Revert ${b(fileName)} to the last saved copy on disk?`,
+      note: 'All unsaved Group and scratch patch changes will be lost.',
+      hint: `${synthName} slots are unchanged.`,
       primaryLabel: null,
       secondaryLabel: null,
       discardLabel: 'Revert to Saved',

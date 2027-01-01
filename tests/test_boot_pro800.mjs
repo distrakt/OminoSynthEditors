@@ -185,6 +185,40 @@ if (elementsById.get('bank-synth-strip-text').textContent !== 'Fetch ← Synth o
   throw new Error(`Expected fresh calm strip "Fetch ← Synth or Open…", got "${elementsById.get('bank-synth-strip-text').textContent}"`);
 }
 
+// Smoke-test Hardware Self-Test modal open, scope planning, defaults, and close
+const selftestDlg = elementsById.get('selftest-dialog');
+const btnOpenSelftest = elementsById.get('btn-open-selftest');
+if (!selftestDlg || !btnOpenSelftest) {
+  throw new Error('Missing #selftest-dialog or #btn-open-selftest in chrome');
+}
+btnOpenSelftest.dispatchEvent({ type: 'click' });
+await Promise.resolve();
+await Promise.resolve();
+await Promise.resolve();
+if (!selftestDlg.open) throw new Error('Expected #selftest-dialog to open on click');
+if (elementsById.get('selftest-title').textContent !== 'Pro-800 — Hardware Self-Test') {
+  throw new Error(`Unexpected selftest title: "${elementsById.get('selftest-title').textContent}"`);
+}
+if (!elementsById.get('chk-selftest-roundtrip').checked || !elementsById.get('chk-selftest-audible').checked) {
+  throw new Error('Expected round-trip and audible self-test checkboxes checked by default');
+}
+if (elementsById.get('chk-selftest-whole').checked || !elementsById.get('chk-selftest-whole').disabled) {
+  throw new Error('Expected whole-patch checkbox unchecked & disabled on Pro-800 (no Edit Buffer read)');
+}
+const stScope = elementsById.get('selftest-scope').textContent;
+if (!stScope.includes('64 live parameters')) {
+  throw new Error(`Unexpected selftest scope text: "${stScope}"`);
+}
+const stSlotsNote = elementsById.get('selftest-slots-note').textContent;
+if (!stSlotsNote.includes('D97, D98')) {
+  throw new Error(`Unexpected selftest slots note: "${stSlotsNote}"`);
+}
+if (elementsById.get('btn-selftest-run').disabled) {
+  throw new Error('Expected Run Self-Test button enabled with MIDI In/Out connected');
+}
+elementsById.get('btn-selftest-close').dispatchEvent({ type: 'click' });
+if (selftestDlg.open) throw new Error('Expected #selftest-dialog to close on Cancel click');
+
 // Verify Follow Knobs: incoming CC 15 (VCF Cutoff MSB=64) scales 7-bit cleanly & never echoes back!
 const sentBefore = sentMidi.length;
 midiInPort.onmidimessage({ data: new Uint8Array([0xB0, 15, 64]) });
@@ -242,13 +276,13 @@ if (synthStrip.textContent !== '1 not in synth') {
   throw new Error(`Expected "1 not in synth" after Follow Knobs edit on slot 0, got "${synthStrip.textContent}"`);
 }
 
-// Verify clickable Synth dot stores single slot to Pro-800 and wakes that row up
+// Verify Option-click on Synth dot stores single slot immediately to Pro-800 and wakes that row up
 const row0 = slotList.children[0];
 const meta0 = row0.children[2];
 const dotsWrap0 = meta0.children[1];
 const synthDotBtn0 = dotsWrap0.children[1];
 const sentBeforeSingle = sentMidi.length;
-synthDotBtn0.dispatchEvent({ type: 'click', stopPropagation() {} });
+synthDotBtn0.dispatchEvent({ type: 'click', altKey: true, stopPropagation() {} });
 if (sentMidi.length !== sentBeforeSingle + 1 || sentMidi[sentMidi.length - 1].length !== 210) {
   throw new Error(`Expected 1 single-slot 210B SysEx store, got ${sentMidi.length - sentBeforeSingle} messages`);
 }

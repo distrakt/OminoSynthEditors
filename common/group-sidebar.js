@@ -7,6 +7,7 @@
  */
 
 import { compactDateString } from './file-io.js';
+import { rich, b } from './dialogs.js';
 
 export function buildGroupFilename(prefix, rangeInfo, sanitizeFilename, { isNew = false, date = new Date() } = {}) {
   const tag = rangeInfo?.shortLabel ? sanitizeFilename(rangeInfo.shortLabel) : '';
@@ -96,6 +97,474 @@ export function summarizeWorkbench(
   };
 }
 
+export function bytesEqual(a, b) {
+  if (
+    !a ||
+    !b ||
+    typeof a.length !== 'number' ||
+    typeof b.length !== 'number' ||
+    a.length === 0 ||
+    a.length !== b.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Single-slot Store confirmation with pre-flight hardware read & byte compare.
+ * - Option-click (`skipConfirm: true`) bypasses pre-flight and confirmation.
+ * - Reads hardware BEFORE opening any modal so there is zero flash/swap.
+ * - When bytes already match, shows an easily dismissable "Already Matches" OK
+ *   dialog without writing to hardware.
+ * - Compares against live Scratch when the active slot is dirty; Cancel is
+ *   atomic and leaves both Group and Synth untouched.
+ */
+export function formatSlotDiffSummary(changedParams, nameDiffers) {
+  const names = Array.isArray(changedParams)
+    ? changedParams.map((s) => String(s || '').trim()).filter(Boolean)
+    : null;
+  const n = names ? names.length : Math.max(0, Number(changedParams) || 0);
+  if (names && n >= 1 && n <= 3) {
+    const list = names.join(', ');
+    if (nameDiffers) return `${list} and name differ`;
+    return n === 1 ? `${list} differs` : `${list} differ`;
+  }
+  if (n > 0 && nameDiffers) {
+    return `${n} ${n === 1 ? 'param' : 'params'} and name differ`;
+  }
+  if (n > 0) {
+    return `${n} ${n === 1 ? 'param differs' : 'params differ'}`;
+  }
+  if (nameDiffers) {
+    return 'name differs';
+  }
+  return 'patch data differs';
+}
+
+function encodeHardwareCompareBytes(patchApi, addressing, patchObj, addr, name) {
+  const cloned = patchApi.clone(patchObj);
+  if (name !== undefined && patchApi.setName) {
+    patchApi.setName(cloned, name);
+  }
+  const hw = patchApi.prepareHardwarePatch
+    ? patchApi.prepareHardwarePatch(cloned, { isEmpty: false, name: name || '' })
+    : cloned;
+  const origin = addressing.addressToOrigin(addr, name || '', { isEmpty: false });
+  let encoded = null;
+  if (patchApi.encodeSingleSyx) {
+    encoded = patchApi.encodeSingleSyx(hw, origin, name || '');
+  } else if (patchApi.encodePreviewSyx) {
+    encoded = patchApi.encodePreviewSyx(hw, origin);
+  }
+  if (!encoded) return null;
+  return encoded.bytes ?? encoded;
+}
+
+function describePatchDiff(patchApi, localPatch, hwPatch, localName, hwName, hasRealHwName, { getChangedParamNames, countChangedParams }) {
+  const normName = (s) => {
+    const t = String(s || '').trim();
+    return patchApi.normalizeHardwareName ? patchApi.normalizeHardwareName(t).trim() : t.toUpperCase();
+  };
+  const changed = getChangedParamNames
+    ? getChangedParamNames(localPatch, hwPatch)
+    : countChangedParams
+      ? countChangedParams(localPatch, hwPatch)
+      : 0;
+  const nameDiffers = Boolean(hasRealHwName) && normName(localName) !== normName(hwName);
+  return {
+    nameDiffers,
+    diffSummary: formatSlotDiffSummary(changed, nameDiffers),
+  };
+}
+
+export function createStoreSlotFlow(deps) {
+  const {
+    synthName,
+    state,
+    midiApi,
+    patchApi,
+    bankStore,
+    addressing,
+    storeMod,
+    promptUnsaved,
+    waitForGroupSlotReply,
+    storeScratchToAddress,
+    loadIntoScratch,
+    markBankModified,
+    renderBankSidebar,
+    setActionStatus,
+    ensureMidiOut,
+    currentPatchName,
+    isDisposablePatchName,
+    resolveFetchedSlotName,
+    getChangedParamNames,
+    countChangedParams,
+    blinkMidiLed,
+    getCtx,
+  } = deps;
+
+  const toHardwareCompareBytes = (patchObj, addr, name) =>
+    encodeHardwareCompareBytes(patchApi, addressing, patchObj, addr, name);
+
+  let checkInFlight = false;
+
+  return async function storeSingleSlotToSynth(slotKey, { skipConfirm = false } = {}) {
+    if (state.bankTransferActive || checkInFlight) return;
+    const activeKey = addressing.isWritableOrigin(state.origin)
+      ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
+      : null;
+    const isActiveDirty = slotKey === activeKey && Boolean(state.scratchDirty);
+    const slotMeta = addressing.getSlotMeta(state.workingBank, slotKey);
+    const slot = bankStore.getSlot(state.workingBank, slotKey);
+    if (!slot) return;
+    if (!ensureMidiOut()) return;
+
+    const localName = isActiveDirty
+      ? currentPatchName() || slot.name || slotMeta.code
+      : slot.name || bankStore.getSlotPatch(slot)?.name || slotMeta.code;
+    const localPatch = isActiveDirty
+      ? patchApi.clone(state.patch)
+      : patchApi.clone(bankStore.getSlotPatch(slot));
+
+    const performStore = () => {
+      if (isActiveDirty) {
+        return storeScratchToAddress(slotMeta.addr, currentPatchName(), { writeToSynth: true });
+      }
+      const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
+      const hwPatch = patchApi.prepareHardwarePatch
+        ? patchApi.prepareHardwarePatch(rawPatch, {
+            isEmpty: false,
+            name: slot.name || '',
+          })
+        : rawPatch;
+
+      const finalizeSingleStore = (sent) => {
+        if (!sent) return;
+        slot.virgin = false;
+        slot.synced = true;
+        storeMod.saveWorkingBank(state.workingBank);
+        renderBankSidebar();
+        setActionStatus(`Stored "${slot.name || slotMeta.code}" to ${synthName} slot ${slotMeta.code}`, 'ok');
+      };
+
+      const res = midiApi.storeSlotToHardware(getCtx(), slotMeta.addr, hwPatch, {
+        name: slot.name || '',
+        isEmpty: false,
+        isScratchStore: false,
+        isGroupStore: false,
+      });
+      if (res && typeof res.then === 'function') {
+        return res.then((v) => finalizeSingleStore(Boolean(v)));
+      }
+      finalizeSingleStore(Boolean(res));
+    };
+
+    if (skipConfirm) {
+      return performStore();
+    }
+
+    const canPreflight = Boolean(state.midiIn && midiApi.requestPatch && midiApi.extractFetchedSlot);
+    const isDisposable = isDisposablePatchName(localName);
+    const scratchHint = isActiveDirty
+      ? rich`Unsaved scratch patch edits will also be saved to Group slot ${b(slotMeta.code)}; Cancel leaves both unchanged.`
+      : null;
+
+    let message = rich`Store ${b(localName)} into ${synthName} slot ${b(slotMeta.code)}?`;
+    let detail = null;
+    let note = isDisposable ? rich`${b(localName)} looks like a placeholder patch.` : null;
+    let hint = scratchHint
+      ? rich`${scratchHint} Connect MIDI In (From Synth) to check what is currently in slot ${b(slotMeta.code)}.`
+      : rich`Connect MIDI In (From Synth) to check what is currently in slot ${b(slotMeta.code)}.`;
+    let secondaryLabel = null;
+    let fetchedInfo = null;
+
+    if (canPreflight) {
+      checkInFlight = true;
+      state.checkingSlotKey = slotKey;
+      renderBankSidebar();
+      setActionStatus(`Checking ${synthName} slot ${slotMeta.code}…`);
+      let decoded = null;
+      try {
+        const timeoutMs = Math.max(1500, midiApi.singleFetchTimeoutMs ?? midiApi.groupFetchTimeoutMs ?? 2000);
+        const replyPromise = waitForGroupSlotReply(slotMeta.addr, timeoutMs);
+        blinkMidiLed('out');
+        Promise.resolve(midiApi.requestPatch(getCtx(), slotMeta.addr, { isGroupFetch: false })).catch(() => {});
+        decoded = await replyPromise;
+      } finally {
+        checkInFlight = false;
+        state.checkingSlotKey = null;
+        renderBankSidebar();
+      }
+
+      if (!decoded) {
+        hint = scratchHint
+          ? rich`${scratchHint} Could not read ${synthName} slot ${b(slotMeta.code)} (no response). You can still Store or Cancel.`
+          : rich`Could not read ${synthName} slot ${b(slotMeta.code)} (no response). You can still Store or Cancel.`;
+      } else {
+        const extracted = midiApi.extractFetchedSlot(decoded, slotMeta.addr, slot);
+        if (!extracted?.patch) {
+          hint = rich`Could not decode ${synthName} slot ${b(slotMeta.code)}.`;
+        } else {
+          const decodedHwName = (patchApi.getName?.(extracted.patch) || '').trim();
+          const hasRealHwName = Boolean(decodedHwName) || patchApi.hasHardwareName !== false;
+          const hwName = decodedHwName || (patchApi.hasHardwareName === false ? '' : (extracted.name || '').trim());
+          const localBytes = toHardwareCompareBytes(localPatch, slotMeta.addr, localName);
+          const hwBytes = toHardwareCompareBytes(extracted.patch, slotMeta.addr, hwName);
+          if (bytesEqual(localBytes, hwBytes)) {
+            if (!isActiveDirty) {
+              slot.virgin = false;
+              slot.synced = true;
+              storeMod.saveWorkingBank(state.workingBank);
+              renderBankSidebar();
+            }
+            const statusText = isActiveDirty
+              ? `Scratch already matches ${synthName} slot ${slotMeta.code}`
+              : `Slot ${slotMeta.code} already matches ${synthName}`;
+            setActionStatus(statusText, 'ok');
+            await promptUnsaved({
+              title: `${synthName} Slot ${slotMeta.code} Already Matches`,
+              message: isActiveDirty
+                ? rich`Your scratch patch (${b(localName)}) already matches ${synthName} slot ${b(slotMeta.code)} — nothing was written to ${synthName}.`
+                : rich`${b(localName)} already matches ${synthName} slot ${b(slotMeta.code)} — nothing was written to ${synthName}.`,
+              hint: isActiveDirty
+                ? rich`Your scratch patch edits are still unsaved in Group slot ${b(slotMeta.code)} (click the left dot to save to Group).`
+                : null,
+              note: null,
+              primaryLabel: 'OK',
+              secondaryLabel: null,
+              discardLabel: null,
+              cancelLabel: null,
+            });
+            return;
+          }
+
+          fetchedInfo = { patch: extracted.patch, name: hwName || extracted.name || '' };
+          if (slot.synced) {
+            slot.synced = false;
+            storeMod.saveWorkingBank(state.workingBank);
+            renderBankSidebar();
+          }
+
+          const { nameDiffers, diffSummary } = describePatchDiff(
+            patchApi,
+            localPatch,
+            extracted.patch,
+            localName,
+            hwName,
+            hasRealHwName,
+            { getChangedParamNames, countChangedParams }
+          );
+
+          const target = hwName ? b(hwName) : 'the existing patch';
+          const local = hwName && !nameDiffers ? rich`your edited ${b(localName)}` : b(localName);
+          const replaceTarget = isActiveDirty
+            ? rich`Group slot ${b(slotMeta.code)} and your scratch patch`
+            : rich`Group slot ${b(slotMeta.code)}`;
+          const withSynth = hwName ? b(hwName) : `the ${synthName} patch`;
+
+          message = rich`Overwrite ${target} in ${synthName} slot ${b(slotMeta.code)} with ${local}?`;
+          detail = diffSummary;
+          hint = scratchHint
+            ? rich`${scratchHint} Or click ${b('Fetch ← Instead')} to replace ${replaceTarget} with ${withSynth} (leaves ${synthName} unchanged).`
+            : rich`Or click ${b('Fetch ← Instead')} to replace ${replaceTarget} with ${withSynth} (leaves ${synthName} unchanged).`;
+          secondaryLabel = 'Fetch ← Instead';
+        }
+      }
+    }
+
+    const choice = await promptUnsaved({
+      title: `Store to ${synthName} Slot ${slotMeta.code}?`,
+      message,
+      detail,
+      note,
+      hint,
+      primaryLabel: isActiveDirty ? `Save & Store to ${slotMeta.code}` : `Store to ${slotMeta.code}`,
+      secondaryLabel,
+      discardLabel: null,
+    });
+
+    if (choice === 'store-origin') {
+      return performStore();
+    }
+    if (choice === 'store-as' && fetchedInfo) {
+      const now = new Date().toISOString();
+      const finalName = resolveFetchedSlotName(slot, fetchedInfo.patch, fetchedInfo.name) || `Patch ${slotMeta.code}`;
+      const nextPatch = patchApi.clone(fetchedInfo.patch);
+      patchApi.setName(nextPatch, finalName);
+      bankStore.setSlotPatch(slot, nextPatch);
+      slot.name = finalName;
+      if (!slot.created) slot.created = now;
+      slot.updated = now;
+      slot.empty = false;
+      slot.virgin = false;
+      slot.synced = true;
+      slot.diskSynced = false;
+      markBankModified(true);
+      const slotOrigin = addressing.addressToOrigin(slotMeta.addr, finalName, { isEmpty: false });
+      loadIntoScratch(nextPatch, slotOrigin, {
+        sendToSynth: true,
+        patchName: finalName,
+        statusMsg: `Fetched ${slotMeta.code} ("${finalName}") into Group & Scratch (${synthName} unchanged)`,
+      });
+    }
+  };
+}
+
+/**
+ * Single-slot Fetch (Option-click Fetch ← <slot>) with pre-flight hardware read & compare.
+ * - Fetches hardware first (marking the slot dot amber while waiting) so confirming is instant.
+ * - If hardware already matches the Group slot, shows an easily dismissable "Already Matches" OK dialog.
+ * - If overwriting an unsynced real Group slot, shows the synth patch name and param/name diff summary.
+ */
+export function createFetchSlotFlow(deps) {
+  const {
+    synthName,
+    state,
+    patchApi,
+    bankStore,
+    addressing,
+    storeMod,
+    promptUnsaved,
+    guardUnsavedChanges,
+    requestSingleSlot,
+    loadIntoScratch,
+    markBankModified,
+    renderBankSidebar,
+    setActionStatus,
+    ensureMidiOut,
+    isDisposablePatchName,
+    resolveFetchedSlotName,
+    getChangedParamNames,
+    countChangedParams,
+  } = deps;
+
+  let fetchInFlight = false;
+
+  return async function fetchSingleSlotFromHardware(slotKey) {
+    if (state.bankTransferActive || fetchInFlight) return;
+    if (!ensureMidiOut()) return;
+    if (!state.midiIn) {
+      setActionStatus(`Select a From Synth port (${synthName} MIDI OUT) to Fetch slot`, 'error');
+      return;
+    }
+    const sm = addressing.getSlotMeta(state.workingBank, slotKey);
+    if (!(await guardUnsavedChanges(`fetch ${sm.code} from ${synthName}`))) return;
+
+    const currentSlot = bankStore.getSlot(state.workingBank, slotKey);
+    if (!currentSlot) return;
+
+    fetchInFlight = true;
+    state.checkingSlotKey = slotKey;
+    renderBankSidebar();
+    setActionStatus(`Fetching ${sm.code} from ${synthName}…`);
+    let res = null;
+    try {
+      res = await requestSingleSlot(slotKey, sm);
+    } finally {
+      fetchInFlight = false;
+      state.checkingSlotKey = null;
+      renderBankSidebar();
+    }
+
+    if (!res?.patch) {
+      setActionStatus(
+        `No SysEx response fetching ${sm.code} — check ${synthName} MIDI OUT → From Synth`,
+        'error'
+      );
+      return;
+    }
+
+    const prevSlot = bankStore.getSlot(state.workingBank, slotKey);
+    if (!prevSlot) return;
+    const currentName = prevSlot.name || bankStore.getSlotPatch(prevSlot)?.name || sm.code;
+    const currentPatch = bankStore.getSlotPatch(prevSlot);
+
+    const decodedHwName = (patchApi.getName?.(res.patch) || '').trim();
+    const hasRealHwName = Boolean(decodedHwName) || patchApi.hasHardwareName !== false;
+    const rawName =
+      res.patchName !== null && res.patchName !== undefined
+        ? res.patchName
+        : patchApi.getName(res.patch);
+    const hwName = decodedHwName || (patchApi.hasHardwareName === false ? '' : String(rawName || '').trim());
+
+    if (!prevSlot.virgin && currentPatch) {
+      const localBytes = encodeHardwareCompareBytes(patchApi, addressing, currentPatch, sm.addr, currentName);
+      const hwBytes = encodeHardwareCompareBytes(patchApi, addressing, res.patch, sm.addr, hwName);
+      if (bytesEqual(localBytes, hwBytes)) {
+        prevSlot.synced = true;
+        storeMod.saveWorkingBank(state.workingBank);
+        renderBankSidebar();
+        setActionStatus(`Slot ${sm.code} already matches ${synthName}`, 'ok');
+        await promptUnsaved({
+          title: `${synthName} Slot ${sm.code} Already Matches`,
+          message: rich`Group slot ${b(sm.code)} (${b(currentName)}) already matches ${synthName} — nothing was changed.`,
+          note: null,
+          hint: null,
+          primaryLabel: 'OK',
+          secondaryLabel: null,
+          discardLabel: null,
+          cancelLabel: null,
+        });
+        return;
+      }
+    }
+
+    if (!prevSlot.virgin && !prevSlot.synced && !isDisposablePatchName(currentName)) {
+      const { nameDiffers, diffSummary } = describePatchDiff(
+        patchApi,
+        currentPatch,
+        res.patch,
+        currentName,
+        hwName,
+        hasRealHwName,
+        { getChangedParamNames, countChangedParams }
+      );
+      const hwTarget = hwName
+        ? !nameDiffers
+          ? rich`${synthName}'s ${b(hwName)}`
+          : rich`${b(hwName)} from ${synthName}`
+        : `the ${synthName} patch`;
+      const choice = await promptUnsaved({
+        title: `Replace Group Slot ${sm.code}?`,
+        message: rich`Replace unsynced Group slot ${b(sm.code)} (${b(currentName)}) with ${hwTarget}?`,
+        detail: diffSummary,
+        note: null,
+        hint: rich`Leaves ${synthName} slot ${b(sm.code)} unchanged.`,
+        primaryLabel: `Fetch ← ${sm.code}`,
+        secondaryLabel: null,
+        discardLabel: null,
+      });
+      if (choice !== 'store-origin') return;
+    }
+
+    const now = new Date().toISOString();
+    const finalName = resolveFetchedSlotName(prevSlot, res.patch, rawName) || `Patch ${sm.code}`;
+    const nextPatch = patchApi.clone(res.patch);
+    patchApi.setName(nextPatch, finalName);
+
+    bankStore.setSlotPatch(prevSlot, nextPatch);
+    prevSlot.name = finalName;
+    if (!prevSlot.created) prevSlot.created = now;
+    prevSlot.updated = now;
+    prevSlot.empty = false;
+    prevSlot.virgin = false;
+    prevSlot.synced = true;
+    prevSlot.diskSynced = false;
+    markBankModified(true);
+
+    const slotOrigin = addressing.addressToOrigin(sm.addr, finalName, { isEmpty: false });
+    loadIntoScratch(nextPatch, slotOrigin, {
+      sendToSynth: !res.isLiveSlot,
+      patchName: finalName,
+      statusMsg: `Fetched ${sm.code} ("${finalName}") into Group & Scratch`,
+    });
+  };
+}
+
 export function createGroupSidebar(config) {
   const {
     synthName,
@@ -133,6 +602,9 @@ export function createGroupSidebar(config) {
       const activeSingle = altHeld && !elements.btnFetchBank.disabled && Boolean(lastActiveCode);
       elements.btnFetchBank.textContent = activeSingle ? `Fetch ← ${lastActiveCode}` : 'Fetch ← Synth';
       elements.btnFetchBank.classList.toggle('btn-fetch-single', activeSingle);
+    }
+    if (elements.bankSlotList) {
+      elements.bankSlotList.classList.toggle('alt-force-store', altHeld && !state.bankTransferActive);
     }
   }
 
@@ -329,36 +801,27 @@ export function createGroupSidebar(config) {
       compBtn.appendChild(compDot);
 
       // Right column (Synth hardware slot)
+      const isCheckingRow =
+        state.checkingSlotKey !== null && state.checkingSlotKey !== undefined && entry.key === state.checkingSlotKey;
       const synthBtn = document.createElement('button');
       synthBtn.type = 'button';
-      synthBtn.className = 'slot-dot-btn';
+      synthBtn.className = 'slot-dot-btn actionable slot-dot-synth';
       const synthDot = document.createElement('span');
-      synthDot.className = `slot-dot ${view.right}`;
+      synthDot.className = `slot-dot ${isCheckingRow ? 'checking' : view.right}`;
+      const skipHint = '(Option-click to store immediately)';
       if (isActiveDirty) {
-        synthBtn.classList.add('actionable');
-        synthBtn.title = `Unsaved Scratch edits — click to save & store to ${synthName} slot ${code}`;
-        synthBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          onStoreSlotToSynth(entry.key);
-        });
+        synthBtn.title = `Unsaved Scratch edits — click to check & store to ${synthName} slot ${code} ${skipHint}`;
       } else if (view.right === 'synced') {
-        synthBtn.title = `Matches ${synthName} slot ${code}`;
-        synthBtn.addEventListener('click', (e) => e.stopPropagation());
+        synthBtn.title = `Matches last known ${synthName} slot ${code} — click to verify & re-store ${skipHint}`;
       } else if (view.right === 'virgin') {
-        synthBtn.classList.add('actionable');
-        synthBtn.title = `Untouched slot ${code} (skipped by Store → Synth) — click to store ${entry.nameText} to ${synthName}`;
-        synthBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          onStoreSlotToSynth(entry.key);
-        });
+        synthBtn.title = `Untouched slot ${code} (skipped by Store → Synth) — click to check & store ${entry.nameText} to ${synthName} ${skipHint}`;
       } else {
-        synthBtn.classList.add('actionable');
-        synthBtn.title = `Not stored in ${synthName} slot ${code} — click to store`;
-        synthBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          onStoreSlotToSynth(entry.key);
-        });
+        synthBtn.title = `Not stored in ${synthName} slot ${code} — click to check & store ${skipHint}`;
       }
+      synthBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onStoreSlotToSynth(entry.key, { skipConfirm: Boolean(e.altKey) });
+      });
       synthBtn.appendChild(synthDot);
 
       dotsWrap.append(compBtn, synthBtn);
@@ -474,7 +937,7 @@ export function createGroupSidebar(config) {
       });
     }
 
-    if (elements.btnSendBank || elements.btnFetchBank) {
+    if (elements.btnSendBank || elements.btnFetchBank || elements.bankSlotList) {
       const setAlt = (down) => {
         if (altHeld === down) return;
         altHeld = down;

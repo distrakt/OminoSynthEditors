@@ -51,7 +51,8 @@ trap 'rm -rf "$SHADOW"' EXIT
 cp -R "$ROOT_DIR/common" "$SHADOW/common"
 for d in Max Matrix1000 Pro800 Blofeld K4r XD5 DeepMind12 JP8000; do cp -R "$ROOT_DIR/$d" "$SHADOW/$d"; done
 perl -0pi -e 's/(export function createEditorEngine\(driver, hostCtx = null\) \{)/$1\n  if (globalThis.__captureDriver) { globalThis.__captureDriver(driver); return new Proxy({}, { get: () => () => {} }); }/; s/(export function createMultiModeEditor\(\{ shared, modes, initialModeId = null \}\) \{)/$1\n  if (globalThis.__captureDriver) { modes.forEach((m) => globalThis.__captureDriver(m.driver, m.id)); return new Proxy({}, { get: () => () => {} }); }/' "$SHADOW/common/editor-engine.js"
-grep -q "__captureDriver" "$SHADOW/common/editor-engine.js" || { echo "FAIL: shadow engine patch did not apply" >&2; exit 1; }
+PATCH_HITS="$(grep -c "__captureDriver" "$SHADOW/common/editor-engine.js" || true)"
+[[ "$PATCH_HITS" -eq 2 ]] || { echo "FAIL: shadow engine patch expected 2 hits (single + multi-mode), got $PATCH_HITS" >&2; exit 1; }
 "$JSC" -m "$TESTS_DIR/verify_all_drivers_contract.mjs" -- "$SHADOW"
 
 # 3. HTML/JS DOM ID & container audits

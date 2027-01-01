@@ -13,6 +13,7 @@ function assert(cond, msg) {
 const files = [
   'common/file-io.js',
   'common/kbd-play.js',
+  'common/midi-activity.js',
   'common/ui-helpers.js',
   'common/dialogs.js',
   'common/webmidi-host.js',
@@ -23,7 +24,9 @@ const files = [
   'common/group-sidebar.js',
   'common/memory-map.js',
   'common/hardware-selftest.js',
+  'common/selftest-modal.js',
   'common/editor-chrome.js',
+  'common/multimode-editor.js',
   'common/editor-engine.js',
   'Max/max-midi.js',
   'Max/bank-store.js',

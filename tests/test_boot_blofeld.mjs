@@ -261,13 +261,13 @@ if (!d1Init.compDot.classList.contains('virgin') || !d1Init.synthDot.classList.c
   throw new Error(`Expected slot 1 virgin + virgin on fresh boot, got "${d1Init.compDot.className}" / "${d1Init.synthDot.className}"`);
 }
 const sentBeforeSlot1 = sentMidi.length;
-d1Init.synthBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+d1Init.synthBtn.dispatchEvent({ type: 'click', altKey: true, stopPropagation() {} });
 const d1AfterSynth = getSlotDots(1);
 if (!d1AfterSynth.synthDot.classList.contains('synced') || !d1AfterSynth.compDot.classList.contains('disk-unsaved')) {
-  throw new Error(`Expected slot 1 synced on right & disk-unsaved on left after clicking Synth dot, got "${d1AfterSynth.compDot.className}" / "${d1AfterSynth.synthDot.className}"`);
+  throw new Error(`Expected slot 1 synced on right & disk-unsaved on left after Option-clicking Synth dot, got "${d1AfterSynth.compDot.className}" / "${d1AfterSynth.synthDot.className}"`);
 }
 if (sentMidi.length !== sentBeforeSlot1 + 1 || sentMidi[sentBeforeSlot1].length !== 392) {
-  throw new Error('Clicking Synth dot should transmit one 392B SNDD');
+  throw new Error('Option-clicking Synth dot should transmit one 392B SNDD');
 }
 if (synthStripText.textContent !== '1 of 2 not in synth') {
   throw new Error(`Expected synth strip "1 of 2 not in synth" (slot 0 dirty scratch + slot 1 synced), got "${synthStripText.textContent}"`);

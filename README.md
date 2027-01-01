@@ -47,10 +47,10 @@ I've just uploaded the PDF for a new synth.
 Please follow all the rules and implement this new synth.
 ~~~
 
-It will do a first pass that probably works 90%! The first thing to do is open the new editor page, set the MIDI in/out, and move a slider or two. Then, run the Hardware Self-Test.
+It will do a first pass that probably works 90%! The first thing to do is open the new editor page, set the MIDI in/out, and move a slider or two. Then, run the __Hardware Self-Test__.
 
 ![](./images/selfTestMenu.jpg)
- 
+
 This generates a complete report of its responses to parameter changes and fetches and stores. Errors are usually the result of typos in the synth manual, and sometimes firmware bugs that you may be the first to uncover.
 
 ![](./images/selfTestRpt.jpg)
@@ -62,6 +62,7 @@ Click **Copy Report** and paste it back to your ai, iterate if needed. The main 
 
 After that you can, _optionally_, debate with it about screen layout and custom UI elements and all that fun stuff! 
 
+This framework best fits synths with a fixed set of voice parameters, which covers a lot of older and revival synths. Variable-sized parameters _can_ be somewhat accommodated as a parameter blob and custom UI... Sprawling flagships with sample libraries, wave-sequence heaps, or software-defined voices are out of scope; those are (usually) the ones vendors still support themselves.
 ---
 
 *Built with AI assistance from scanned MIDI implementation manuals and verified on real hardware — David Van Brink, 2026.*

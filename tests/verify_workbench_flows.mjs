@@ -338,4 +338,405 @@ story(
   }
 );
 
+story(
+  'Right-column dot click confirms every slot (Option-click bypasses)',
+  'A green synth dot is only our best guess from the last sync, and clicking any right dot writes directly to hardware. Every right dot runs the pre-flight check, compare, and confirm flow, while Option-click highlights all right dots in red and stores immediately.',
+  async () => {
+    const { createGroupSidebar } = await import('../common/group-sidebar.js');
+
+    const makeEl = (tag = 'div') => {
+      const classes = new Set();
+      const listeners = new Map();
+      const children = [];
+      let _className = '';
+      return {
+        tagName: tag.toUpperCase(),
+        get className() {
+          return _className;
+        },
+        set className(v) {
+          _className = String(v || '');
+          classes.clear();
+          for (const c of _className.split(/\s+/).filter(Boolean)) classes.add(c);
+        },
+        set innerHTML(v) {
+          if (v === '') children.length = 0;
+        },
+        textContent: '',
+        title: '',
+        disabled: false,
+        draggable: false,
+        scrollTop: 0,
+        children,
+        classList: {
+          add: (...cs) => {
+            cs.forEach((c) => classes.add(c));
+            _className = [...classes].join(' ');
+          },
+          remove: (...cs) => {
+            cs.forEach((c) => classes.delete(c));
+            _className = [...classes].join(' ');
+          },
+          toggle: (c, force) => {
+            const next = force === undefined ? !classes.has(c) : Boolean(force);
+            if (next) classes.add(c);
+            else classes.delete(c);
+            _className = [...classes].join(' ');
+            return next;
+          },
+          contains: (c) => classes.has(c),
+        },
+        setAttribute() {},
+        appendChild(ch) {
+          children.push(ch);
+          return ch;
+        },
+        append(...chs) {
+          children.push(...chs);
+        },
+        querySelectorAll() {
+          return [];
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatchEvent(evt) {
+          for (const fn of listeners.get(evt.type) || []) fn(evt);
+        },
+      };
+    };
+
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const winListeners = new Map();
+    globalThis.document = { createElement: (t) => makeEl(t) };
+    globalThis.window = {
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+    };
+
+    try {
+      const calls = [];
+      const bankSlotList = makeEl('div');
+      const sidebarState = {
+        activeFileName: 'test.json',
+        fileDirty: false,
+        scratchDirty: false,
+        bankTransferActive: false,
+        checkingSlotKey: null,
+      };
+      const entries = [
+        { key: 0, numText: '00', code: '00', nameText: 'Synced', disposable: false, virgin: false, synced: true, diskSynced: true, slot: {} },
+        { key: 1, numText: '01', code: '01', nameText: 'Unsynced', disposable: false, virgin: false, synced: false, diskSynced: false, slot: {} },
+        { key: 2, numText: '02', code: '02', nameText: '/saw', disposable: true, virgin: true, synced: false, diskSynced: false, slot: {} },
+      ];
+      const sidebar = createGroupSidebar({
+        synthName: 'TestSynth',
+        elements: { bankSlotList },
+        state: sidebarState,
+        getWorkingBank: () => ({ name: 'test', groupId: 0 }),
+        getRangeInfo: () => ({ shortLabel: '00-02', label: '00-02' }),
+        getSlotEntries: () => entries,
+        getActiveSlotKey: () => 0,
+        onSelectSlot: () => {},
+        onSaveScratchToSlot: () => {},
+        onStoreSlotToSynth: (key, opts) => calls.push({ key, opts }),
+        onCommitRename: () => {},
+        onSwapSlots: () => {},
+      });
+
+      sidebar.bind();
+      sidebar.render();
+
+      assertEq(bankSlotList.children.length, 3, 'renders 3 slot rows');
+      const rightButtons = bankSlotList.children.map((row) => row.children[2].children[1].children[1]);
+      for (let i = 0; i < rightButtons.length; i++) {
+        assert(rightButtons[i].classList.contains('actionable'), `slot ${i} right dot is clickable`);
+        assert(rightButtons[i].classList.contains('slot-dot-synth'), `slot ${i} right dot has slot-dot-synth`);
+        rightButtons[i].dispatchEvent({ type: 'click', altKey: false, stopPropagation() {} });
+      }
+      assertEq(calls.length, 3, 'all 3 right dots (including green synced) invoke store handler');
+      assertEq(calls[0].opts?.skipConfirm, false, 'normal click does not skip confirm');
+
+      sidebarState.checkingSlotKey = 1;
+      sidebar.render();
+      const dot0 = bankSlotList.children[0].children[2].children[1].children[1].children[0];
+      const dot1 = bankSlotList.children[1].children[2].children[1].children[1].children[0];
+      assert(!dot0.classList.contains('checking'), 'non-checking slot keeps normal dot state');
+      assert(dot1.classList.contains('checking'), 'slot being checked renders amber checking dot');
+      sidebarState.checkingSlotKey = null;
+      sidebar.render();
+      const rightButtonsAfter = bankSlotList.children.map((row) => row.children[2].children[1].children[1]);
+
+      for (const fn of winListeners.get('keydown') || []) fn({ key: 'Alt' });
+      assert(bankSlotList.classList.contains('alt-force-store'), 'holding Option adds alt-force-store class');
+      rightButtonsAfter[0].dispatchEvent({ type: 'click', altKey: true, stopPropagation() {} });
+      assertEq(calls[3].opts?.skipConfirm, true, 'Option-click skips confirm');
+
+      for (const fn of winListeners.get('keyup') || []) fn({ key: 'Alt' });
+      assert(!bankSlotList.classList.contains('alt-force-store'), 'releasing Option removes alt-force-store class');
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
+  }
+);
+
+story(
+  'Pre-flight store confirm shows Already Matches OK dialog, detects drift, and cancels atomically',
+  'When the synth slot already matches what would be stored (including live Scratch when active), showing a simple dismissable Already Matches OK dialog reassures the user that nothing unexpected was written. When hardware differs, a green dot flips red, the modal shows the existing hardware name plus "Fetch ← Instead", and Cancel leaves both Group and Synth untouched.',
+  async () => {
+    const { createStoreSlotFlow, createFetchSlotFlow, bytesEqual, formatSlotDiffSummary } = await import(
+      '../common/group-sidebar.js'
+    );
+    const { richTextToPlain } = await import('../common/dialogs.js');
+
+    assertEq(formatSlotDiffSummary(1, false), '1 param differs', 'singular param diff');
+    assertEq(formatSlotDiffSummary(7, false), '7 params differ', 'plural param diff');
+    assertEq(formatSlotDiffSummary(0, true), 'name differs', 'name only diff');
+    assertEq(formatSlotDiffSummary(3, true), '3 params and name differ', 'params + name diff');
+    assertEq(formatSlotDiffSummary(1, true), '1 param and name differ', 'singular param + name diff');
+    assertEq(formatSlotDiffSummary(0, false), 'patch data differs', 'fallback raw diff');
+    assertEq(formatSlotDiffSummary(['Filter Cutoff'], false), 'Filter Cutoff differs', 'names 1 param');
+    assertEq(
+      formatSlotDiffSummary(['Filter Cutoff', 'Resonance'], false),
+      'Filter Cutoff, Resonance differ',
+      'names 2 params'
+    );
+    assertEq(
+      formatSlotDiffSummary(['Cutoff', 'Res', 'Attack'], true),
+      'Cutoff, Res, Attack and name differ',
+      'names 3 params + name'
+    );
+    assertEq(
+      formatSlotDiffSummary(['A', 'B', 'C', 'D'], false),
+      '4 params differ',
+      'switches to count at 4+ params'
+    );
+
+    assertEq(
+      bytesEqual({ bytes: new Uint8Array([1]) }, { bytes: new Uint8Array([2]) }),
+      false,
+      'bytesEqual rejects non-arraylike objects instead of treating undefined lengths as equal'
+    );
+
+    function makeHarness({
+      hwBytesVal,
+      hwName = 'HW Patch',
+      localBytesVal = 1,
+      changedParamNames = ['Filter Cutoff', 'Resonance'],
+      scratchDirty = false,
+      slotSynced = true,
+      promptChoice = 'cancel',
+    }) {
+      const slot = { name: 'Local', synced: slotSynced, virgin: false, patch: { byte: localBytesVal, name: 'Local' } };
+      const state = {
+        bankTransferActive: false,
+        midiIn: {},
+        origin: { kind: 'slot', slot: 0 },
+        workingBank: { slots: [slot] },
+        scratchDirty,
+        patch: { byte: localBytesVal, name: 'ScratchEdit' },
+      };
+      const prompts = [];
+      const stores = [];
+      const scratchStores = [];
+      const loaded = [];
+      const flow = createStoreSlotFlow({
+        synthName: 'TestSynth',
+        state,
+        midiApi: {
+          requestPatch: () => {},
+          extractFetchedSlot: () => ({ patch: { byte: hwBytesVal, name: hwName }, name: hwName }),
+          storeSlotToHardware: () => {
+            stores.push(true);
+            return true;
+          },
+        },
+        patchApi: {
+          clone: (p) => ({ ...p }),
+          getName: (p) => p.name || '',
+          setName: (p, n) => { p.name = n; },
+          encodeSingleSyx: (p) => ({ bytes: new Uint8Array([p.byte]), filename: 'slot.syx' }),
+        },
+        bankStore: {
+          getSlot: (b, k) => b.slots[k],
+          getSlotPatch: (s) => s.patch,
+          setSlotPatch: (s, p) => { s.patch = p; },
+        },
+        addressing: {
+          isWritableOrigin: () => true,
+          originToGroupSlotKey: () => 0,
+          getSlotMeta: () => ({ addr: { id: 0 }, code: '00' }),
+          addressToOrigin: () => ({ kind: 'slot', slot: 0 }),
+        },
+        storeMod: { saveWorkingBank: () => {} },
+        promptUnsaved: async (opts) => {
+          prompts.push(opts);
+          return promptChoice;
+        },
+        waitForGroupSlotReply: async () => ({ ok: true }),
+        storeScratchToAddress: () => {
+          scratchStores.push(true);
+          return true;
+        },
+        loadIntoScratch: (p, o, opts) => loaded.push({ p, o, opts }),
+        markBankModified: () => {},
+        renderBankSidebar: () => {},
+        setActionStatus: () => {},
+        ensureMidiOut: () => true,
+        currentPatchName: () => state.patch.name,
+        isDisposablePatchName: (n) => String(n || '').startsWith('/'),
+        resolveFetchedSlotName: (_s, _p, n) => n,
+        getChangedParamNames: () => changedParamNames,
+        blinkMidiLed: () => {},
+        getCtx: () => ({}),
+      });
+      const fetchFlow = createFetchSlotFlow({
+        synthName: 'TestSynth',
+        state,
+        patchApi: {
+          clone: (p) => ({ ...p }),
+          getName: (p) => p.name || '',
+          setName: (p, n) => { p.name = n; },
+          encodeSingleSyx: (p) => ({ bytes: new Uint8Array([p.byte]), filename: 'slot.syx' }),
+        },
+        bankStore: {
+          getSlot: (b, k) => b.slots[k],
+          getSlotPatch: (s) => s.patch,
+          setSlotPatch: (s, p) => { s.patch = p; },
+        },
+        addressing: {
+          getSlotMeta: () => ({ addr: { id: 0 }, code: '00' }),
+          addressToOrigin: () => ({ kind: 'slot', slot: 0 }),
+        },
+        storeMod: { saveWorkingBank: () => {} },
+        promptUnsaved: async (opts) => {
+          prompts.push(opts);
+          return promptChoice;
+        },
+        guardUnsavedChanges: async () => true,
+        requestSingleSlot: async () => ({
+          patch: { byte: hwBytesVal, name: hwName },
+          patchName: hwName,
+          isLiveSlot: false,
+        }),
+        loadIntoScratch: (p, o, opts) => loaded.push({ p, o, opts }),
+        markBankModified: () => {},
+        renderBankSidebar: () => {},
+        setActionStatus: () => {},
+        ensureMidiOut: () => true,
+        isDisposablePatchName: (n) => String(n || '').startsWith('/'),
+        resolveFetchedSlotName: (_s, _p, n) => n,
+        getChangedParamNames: () => changedParamNames,
+      });
+      return { flow, fetchFlow, slot, state, prompts, stores, scratchStores, loaded };
+    }
+
+    // 1. Identical bytes: shows simple Already Matches OK dialog, does not write synth
+    const same = makeHarness({ hwBytesVal: 7, localBytesVal: 7, slotSynced: false, promptChoice: 'store-origin' });
+    await same.flow(0);
+    assertEq(same.prompts.length, 1, 'identical slot shows Already Matches info dialog');
+    assert(same.prompts[0].title.includes('Already Matches'), 'info dialog title states Already Matches');
+    assertEq(same.prompts[0].primaryLabel, 'OK', 'info dialog has single OK button');
+    assertEq(same.prompts[0].cancelLabel, null, 'info dialog hides redundant Cancel button (Esc still dismisses)');
+    assertEq(same.stores.length, 0, 'identical slot does not write to synth');
+    assertEq(same.slot.synced, true, 'identical slot flips dot green');
+
+    // 2. Differing bytes + active dirty Scratch + Cancel: atomic, flips green->red, shows hw name & Fetch <- Instead
+    const diff = makeHarness({
+      hwBytesVal: 9,
+      hwName: 'Warm Pad',
+      localBytesVal: 3,
+      scratchDirty: true,
+      slotSynced: true,
+      promptChoice: 'cancel',
+    });
+    await diff.flow(0);
+    assertEq(diff.prompts.length, 1, 'differing slot opens confirm dialog once');
+    assert(richTextToPlain(diff.prompts[0].message).includes('Warm Pad'), 'dialog names existing hardware patch');
+    assertEq(
+      richTextToPlain(diff.prompts[0].detail),
+      'Filter Cutoff, Resonance and name differ',
+      'dialog detail line names <=3 changed params + name'
+    );
+    assert(
+      richTextToPlain(diff.prompts[0].hint).includes('Cancel leaves both unchanged'),
+      'dialog hint explains atomic Cancel for dirty Scratch'
+    );
+    assert(
+      richTextToPlain(diff.prompts[0].hint).includes('replace Group slot 00 and your scratch patch'),
+      'Fetch <- Instead hint uses canonical Group slot + scratch patch terminology'
+    );
+    assertEq(diff.prompts[0].note, null, 'non-placeholder patch has no amber warning callout');
+    assertEq(diff.prompts[0].secondaryLabel, 'Fetch ← Instead', 'dialog offers Fetch <- Instead');
+    assertEq(diff.slot.synced, false, 'previously green dot flips red when synth differs');
+    assertEq(diff.stores.length, 0, 'Cancel does not write synth');
+    assertEq(diff.scratchStores.length, 0, 'Cancel does not write Group slot');
+
+    // 3. Fetch <- Instead loads synth patch into Group & Scratch without writing synth
+    const fetchInstead = makeHarness({
+      hwBytesVal: 9,
+      hwName: 'Warm Pad',
+      localBytesVal: 3,
+      slotSynced: false,
+      promptChoice: 'store-as',
+    });
+    await fetchInstead.flow(0);
+    assertEq(fetchInstead.stores.length, 0, 'Fetch <- Instead leaves synth unchanged');
+    assertEq(fetchInstead.slot.name, 'Warm Pad', 'Fetch <- Instead updates Group slot name');
+    assertEq(fetchInstead.slot.synced, true, 'Fetch <- Instead marks slot synced');
+    assertEq(fetchInstead.loaded.length, 1, 'Fetch <- Instead loads fetched patch into Scratch');
+
+    // 4. Option-click skips pre-flight and dialog
+    const force = makeHarness({ hwBytesVal: 9, localBytesVal: 3 });
+    await force.flow(0, { skipConfirm: true });
+    assertEq(force.prompts.length, 0, 'Option-click skips dialog');
+    assertEq(force.stores.length, 1, 'Option-click stores immediately');
+
+    // 5. Symmetric single-slot Fetch: identical bytes shows Already Matches OK dialog, does not overwrite Group
+    const fetchSame = makeHarness({ hwBytesVal: 7, localBytesVal: 7, slotSynced: false, promptChoice: 'store-origin' });
+    await fetchSame.fetchFlow(0);
+    assertEq(fetchSame.prompts.length, 1, 'single fetch shows Already Matches when identical');
+    assert(fetchSame.prompts[0].title.includes('Already Matches'), 'single fetch title states Already Matches');
+    assertEq(fetchSame.slot.synced, true, 'single fetch marks identical slot green');
+    assertEq(fetchSame.loaded.length, 0, 'single fetch does not overwrite Group/Scratch when identical');
+
+    // 6. Symmetric single-slot Fetch: differing unsynced Group slot asks with param/name diff; Cancel leaves Group untouched
+    const fetchCancel = makeHarness({
+      hwBytesVal: 9,
+      hwName: 'Synth Brass',
+      localBytesVal: 3,
+      slotSynced: false,
+      promptChoice: 'cancel',
+    });
+    await fetchCancel.fetchFlow(0);
+    assertEq(fetchCancel.prompts.length, 1, 'single fetch warns before replacing unsynced real Group slot');
+    assert(richTextToPlain(fetchCancel.prompts[0].message).includes('Synth Brass'), 'single fetch dialog names synth patch');
+    assertEq(
+      richTextToPlain(fetchCancel.prompts[0].detail),
+      'Filter Cutoff, Resonance and name differ',
+      'single fetch dialog detail includes param + name diff'
+    );
+    assertEq(fetchCancel.slot.name, 'Local', 'single fetch Cancel leaves Group slot unchanged');
+    assertEq(fetchCancel.loaded.length, 0, 'single fetch Cancel leaves Scratch unchanged');
+
+    // 7. Symmetric single-slot Fetch: confirming applies already-fetched patch immediately
+    const fetchConfirm = makeHarness({
+      hwBytesVal: 9,
+      hwName: 'Synth Brass',
+      localBytesVal: 3,
+      slotSynced: false,
+      promptChoice: 'store-origin',
+    });
+    await fetchConfirm.fetchFlow(0);
+    assertEq(fetchConfirm.slot.name, 'Synth Brass', 'confirming single fetch replaces Group slot');
+    assertEq(fetchConfirm.slot.synced, true, 'confirming single fetch marks slot synced');
+    assertEq(fetchConfirm.loaded.length, 1, 'confirming single fetch loads into Scratch');
+  }
+);
+
 await suite.run({ printSummary: true });

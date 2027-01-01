@@ -12,7 +12,13 @@
  * patch, params, envelopes, initTemplates, randomize, midi, dialogs, ui).
  */
 
-import { createKeyboardController, midiNoteName } from './kbd-play.js';
+import { createKeyboardController } from './kbd-play.js';
+import {
+  loadGlobalKbdPortName,
+  saveGlobalKbdPortName,
+  createHeldNoteStatus,
+  createMidiKbdBridge,
+} from './midi-activity.js';
 import { renderEnvelopeSvg, createMidiLogger, renderStatusPills } from './ui-helpers.js';
 import { createUnsavedDialog, createUnsavedGuards } from './dialogs.js';
 import { createWebMidiHost } from './webmidi-host.js';
@@ -21,13 +27,16 @@ import { createArchiveBrowser } from './archive-browser.js';
 import { createGroupFileIO } from './group-file-io.js';
 import {
   createGroupSidebar,
+  createStoreSlotFlow,
+  createFetchSlotFlow,
   suggestGroupFilename,
   buildGroupFilename,
   hasUnsavedGroupWork,
 } from './group-sidebar.js';
 import { isDisposablePatchName } from './bank-store-factory.js';
-import { mountEditorChrome, mountMultiModeChrome } from './editor-chrome.js';
-import { createSelfTestRunner } from './hardware-selftest.js';
+import { mountEditorChrome } from './editor-chrome.js';
+import { createSelfTestController } from './selftest-modal.js';
+import { createMultiModeEditorImpl } from './multimode-editor.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,7 +143,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     oneOscMode = null,
     midi: midiApi,
     dialogs: rawDialogs,
-    selfTest: selfTestConfig = null,
     ui: uiApi = {},
   } = driver;
 
@@ -231,9 +239,6 @@ export function createEditorEngine(driver, hostCtx = null) {
   };
 
   // ==================== APPLICATION STATE ====================
-  const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
-  const KBD_PERF_CCS = new Set([1, 2, 4, 7, 10, 11, 64, 66, 67, 120, 121, 123]);
-
   const state = {
     midiAccess: null,
     kbdIn: null,
@@ -272,11 +277,6 @@ export function createEditorEngine(driver, hostCtx = null) {
   };
 
   const editThrottle = new Map();
-  const kbdHeldNotes = new Map();
-  let kbdSustainChannel = null;
-  let windowFocused =
-    !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
-  const midiLedTimers = { kbd: null, in: null, out: null };
   let persistTimer = null;
   let followLedTimer = null;
   let paramPushToken = 0;
@@ -423,22 +423,6 @@ export function createEditorEngine(driver, hostCtx = null) {
   }));
 
   // ==================== PERSISTENCE & LOGGING ====================
-  function loadGlobalKbdPortName() {
-    try {
-      return localStorage.getItem(GLOBAL_KBD_PORT_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  }
-
-  function saveGlobalKbdPortName(name) {
-    try {
-      localStorage.setItem(GLOBAL_KBD_PORT_STORAGE_KEY, name || '');
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
   const sessionMetaKey = `${meta.prefsStorageKey}:session`;
   let sessionReady = false;
 
@@ -515,102 +499,32 @@ export function createEditorEngine(driver, hostCtx = null) {
     }, persistDebounceMs);
   }
 
-  let showingHeldNotes = false;
-  const heldNoteStack = [];
+  const {
+    setActionStatus,
+    syncQwertyHeldNotes,
+    updateMidiHeldNoteDisplay,
+    clearMidiHeldNoteDisplay,
+  } = createHeldNoteStatus(el.actionStatus);
 
-  function setActionStatus(text, tone = '') {
-    showingHeldNotes = false;
-    el.actionStatus.innerHTML = '';
-    el.actionStatus.textContent = text;
-    el.actionStatus.className = `toast-slot ${tone}`.trim();
-  }
-
-  function renderHeldNotesStatus() {
-    if (!el.actionStatus) return;
-    if (heldNoteStack.length === 0) {
-      if (!showingHeldNotes) return;
-      showingHeldNotes = false;
-      el.actionStatus.innerHTML = '';
-      el.actionStatus.textContent = '';
-      el.actionStatus.className = 'toast-slot';
-      return;
-    }
-    showingHeldNotes = true;
-    el.actionStatus.className = 'toast-slot';
-    el.actionStatus.innerHTML = '';
-
-    let hasQwerty = false;
-    let hasMidi = false;
-    for (const entry of heldNoteStack) {
-      if (entry.source === 'midi') hasMidi = true;
-      else hasQwerty = true;
-    }
-    const glyphSpan = document.createElement('span');
-    glyphSpan.className =
-      hasQwerty && hasMidi
-        ? 'status-note-mixed'
-        : hasMidi
-          ? 'status-note-midi'
-          : 'status-note-qwerty';
-    glyphSpan.textContent = '♪';
-    el.actionStatus.appendChild(glyphSpan);
-
-    for (const entry of heldNoteStack) {
-      const sp = document.createElement('span');
-      sp.className = entry.source === 'midi' ? 'status-note-midi' : 'status-note-qwerty';
-      sp.textContent = ` ${midiNoteName(entry.note)}`;
-      el.actionStatus.appendChild(sp);
-    }
-  }
-
-  function syncQwertyHeldNotes(entries) {
-    const keepIds = new Set(entries.map((e) => e.id));
-    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
-      if (heldNoteStack[i].source === 'qwerty' && !keepIds.has(heldNoteStack[i].id)) {
-        heldNoteStack.splice(i, 1);
-      }
-    }
-    const existingIds = new Set(heldNoteStack.map((e) => e.id));
-    for (const e of entries) {
-      if (!existingIds.has(e.id)) {
-        heldNoteStack.push({ id: e.id, note: e.note, source: 'qwerty' });
-      }
-    }
-    renderHeldNotesStatus();
-  }
-
-  function updateMidiHeldNoteDisplay(note, isOn) {
-    const id = `m:${note}`;
-    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
-      if (heldNoteStack[i].id === id) heldNoteStack.splice(i, 1);
-    }
-    if (isOn) {
-      heldNoteStack.push({ id, note, source: 'midi' });
-    }
-    renderHeldNotesStatus();
-  }
-
-  function clearMidiHeldNoteDisplay() {
-    let removed = false;
-    for (let i = heldNoteStack.length - 1; i >= 0; i--) {
-      if (heldNoteStack[i].source === 'midi') {
-        heldNoteStack.splice(i, 1);
-        removed = true;
-      }
-    }
-    if (removed) renderHeldNotesStatus();
-  }
+  const kbdBridge = isSharedHost
+    ? null
+    : createMidiKbdBridge({
+        leds: { kbd: el.ledMidiKbd, in: el.ledMidiIn, out: el.ledMidiOut },
+        getMidiOut: () => state.midiOut,
+        getChannel: () => state.channel,
+        isBusy: () => state.bankTransferActive || state.selftestActive,
+        hasQwertyNotes: () =>
+          Boolean(kbdController?.hasActiveNotes?.()) || Boolean(uiApi.hasActiveNotes?.()),
+        onExternalNote: (note, vel) => updateMidiHeldNoteDisplay(note, vel > 0),
+        onClearExternalNotes: clearMidiHeldNoteDisplay,
+      });
 
   function syncHeldMidiLeds() {
     if (hostCtx?.syncHeldMidiLeds) {
       hostCtx.syncHeldMidiLeds();
       return;
     }
-    const extHeld = kbdHeldNotes.size > 0 || kbdSustainChannel !== null;
-    const anyOutHeld =
-      extHeld || Boolean(kbdController?.hasActiveNotes?.()) || Boolean(uiApi.hasActiveNotes?.());
-    el.ledMidiKbd?.classList.toggle('held', extHeld);
-    el.ledMidiOut?.classList.toggle('held', anyOutHeld);
+    kbdBridge.syncHeldMidiLeds();
   }
 
   function blinkMidiLed(which, style = 'active') {
@@ -618,22 +532,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       hostCtx.blinkMidiLed(which, style);
       return;
     }
-    const led =
-      which === 'kbd' ? el.ledMidiKbd :
-      which === 'in' ? el.ledMidiIn :
-      which === 'out' ? el.ledMidiOut : null;
-    if (!led) return;
-    if (style === 'ignored') {
-      if (!led.classList.contains('active')) led.classList.add('ignored');
-    } else {
-      led.classList.remove('ignored');
-      led.classList.add('active');
-    }
-    if (midiLedTimers[which]) clearTimeout(midiLedTimers[which]);
-    midiLedTimers[which] = setTimeout(() => {
-      midiLedTimers[which] = null;
-      led.classList.remove('active', 'ignored');
-    }, 110);
+    kbdBridge.blinkMidiLed(which, style);
   }
 
   const rawLogMidi = createMidiLogger(el.midiLog, {
@@ -681,10 +580,12 @@ export function createEditorEngine(driver, hostCtx = null) {
       state.midiOut.send(bytes);
       blinkMidiLed('out');
       if (bytes.length >= 2 && (bytes[0] & 0xF0) === 0xB0 && (bytes[1] === 120 || bytes[1] === 121 || bytes[1] === 123)) {
-        kbdHeldNotes.clear();
-        kbdSustainChannel = null;
-        clearMidiHeldNoteDisplay();
-        syncHeldMidiLeds();
+        if (kbdBridge) {
+          kbdBridge.clearHeldState();
+        } else {
+          clearMidiHeldNoteDisplay();
+          syncHeldMidiLeds();
+        }
       }
       if (description) rawLogMidi('tx', description, bytes);
       return true;
@@ -692,122 +593,6 @@ export function createEditorEngine(driver, hostCtx = null) {
       logMidi('err', `Send failed: ${err.message}`);
       setActionStatus(`MIDI send error: ${err.message}`, 'error');
       return false;
-    }
-  }
-
-  function isWindowFocused() {
-    if (!windowFocused || document.hidden) return false;
-    if (typeof document.hasFocus === 'function') return document.hasFocus();
-    return true;
-  }
-
-  function releaseKbdNotes(sendPanicCC = false) {
-    let sentAny = false;
-    if (state.midiOut && kbdHeldNotes.size > 0) {
-      for (const [note, ch] of kbdHeldNotes) {
-        try {
-          state.midiOut.send([0x80 | ((ch - 1) & 0x0F), note & 0x7F, 0]);
-          sentAny = true;
-        } catch {
-          // Ignore send failure during port switch
-        }
-      }
-    }
-    kbdHeldNotes.clear();
-    clearMidiHeldNoteDisplay();
-    if (state.midiOut && kbdSustainChannel !== null) {
-      try {
-        state.midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
-        sentAny = true;
-      } catch {
-        // Ignore
-      }
-    }
-    kbdSustainChannel = null;
-    syncHeldMidiLeds();
-    if (sendPanicCC && state.midiOut) {
-      try {
-        state.midiOut.send([0xB0 | ((state.channel - 1) & 0x0F), 123, 0]);
-        sentAny = true;
-      } catch {
-        // Ignore
-      }
-    }
-    if (sentAny) blinkMidiLed('out');
-  }
-
-  function handleKbdMidiMessage(event) {
-    const data = event?.data;
-    if (!data || data.length === 0) return;
-    const status = data[0];
-    if (status >= 0xF0) return; // Drop SysEx, System Common, and Realtime (clock/active sensing)
-    if (!isWindowFocused()) return;
-
-    blinkMidiLed('kbd');
-
-    const busy = state.bankTransferActive || state.selftestActive;
-    const type = status & 0xF0;
-    const outStatus = type | ((state.channel - 1) & 0x0F);
-    let outBytes = null;
-
-    if (type === 0x80 && data.length >= 3) {
-      const note = data[1] & 0x7F;
-      const ch = kbdHeldNotes.get(note) ?? state.channel;
-      kbdHeldNotes.delete(note);
-      updateMidiHeldNoteDisplay(note, false);
-      outBytes = [0x80 | ((ch - 1) & 0x0F), note, data[2] & 0x7F];
-    } else if (type === 0x90 && data.length >= 3) {
-      const note = data[1] & 0x7F;
-      const vel = data[2] & 0x7F;
-      if (vel === 0) {
-        const ch = kbdHeldNotes.get(note) ?? state.channel;
-        kbdHeldNotes.delete(note);
-        updateMidiHeldNoteDisplay(note, false);
-        outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
-      } else if (!busy) {
-        kbdHeldNotes.set(note, state.channel);
-        updateMidiHeldNoteDisplay(note, true);
-        outBytes = [outStatus, note, vel];
-      }
-    } else if (type === 0xA0 && data.length >= 3) {
-      if (!busy) {
-        outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
-      }
-    } else if (type === 0xB0 && data.length >= 3) {
-      const cc = data[1] & 0x7F;
-      const val = data[2] & 0x7F;
-      if (KBD_PERF_CCS.has(cc)) {
-        if (cc === 120 || cc === 123) {
-          kbdHeldNotes.clear();
-          kbdSustainChannel = null;
-          clearMidiHeldNoteDisplay();
-          outBytes = [outStatus, cc, val];
-        } else if (!busy) {
-          if (cc === 64) {
-            kbdSustainChannel = val >= 64 ? state.channel : null;
-          } else if (cc === 121) {
-            kbdSustainChannel = null;
-          }
-          outBytes = [outStatus, cc, val];
-        }
-      }
-    } else if (type === 0xD0 && data.length >= 2) {
-      if (!busy) {
-        outBytes = [outStatus, data[1] & 0x7F];
-      }
-    } else if (type === 0xE0 && data.length >= 3) {
-      if (!busy) {
-        outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
-      }
-    }
-
-    syncHeldMidiLeds();
-    if (!outBytes || !state.midiOut) return;
-    try {
-      state.midiOut.send(outBytes);
-      blinkMidiLed('out');
-    } catch {
-      // Ignore transient MIDI send failure during hot-unplug
     }
   }
 
@@ -1062,430 +847,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     if (el.setupGuideDialog.open) el.setupGuideDialog.close();
   }
 
-  // ==================== LIVE HARDWARE SELF-TEST ====================
-  function waitForSelfTestReply(triggerFn, timeoutMs) {
-    return new Promise((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        if (state.selftestFetchResolver === onReply) state.selftestFetchResolver = null;
-        resolve(null);
-      }, timeoutMs);
-      const onReply = (res) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (state.selftestFetchResolver === onReply) state.selftestFetchResolver = null;
-        resolve(res?.patch || null);
-      };
-      state.selftestFetchResolver = onReply;
-      Promise.resolve()
-        .then(() => triggerFn())
-        .catch(() => onReply(null));
-    });
-  }
-
-  function buildSelfTestEnv({ show } = {}) {
-    // Only synths with a true Edit Buffer read opcode reflect live param edits on read-back;
-    // borrowed RAM/flash scratch slots hold the last dumped patch, not live CC/param changes.
-    const canReadScratch = Boolean(hasEditBufFetch);
-    const canStoreSlots = Boolean(
-      midiApi.storeSlotToHardware && midiApi.requestPatch && memory?.userSlots?.length
-    );
-    const fetchTimeoutMs = Math.max(
-      1500,
-      midiApi.singleFetchTimeoutMs ?? midiApi.groupFetchTimeoutMs ?? 2000
-    );
-    const fetchGapMs = Math.max(40, midiApi.groupFetchDelayMs ?? 40);
-    const storeSettleMs = Math.max(220, (midiApi.groupStoreDelayMs ?? 150) + 100);
-
-    return {
-      synthName: meta.synthName,
-      params: paramsApi,
-      patch: patchApi,
-      midi: midiApi,
-      encodeCtx: ctx,
-      memory,
-      knownQuirks: selfTestConfig?.knownQuirks || [],
-      canReadScratch,
-      canStoreSlots,
-      send: (messages, description) => sendRawMidi(messages, description),
-      writeScratch: async (patchObj) => {
-        const ok = Boolean(sendScratchLive(patchObj, { label: 'Self-Test', quiet: true }));
-        if (ok) await sleep(Math.max(80, midiApi.scratchSettleMs ?? 80));
-        return ok;
-      },
-      readScratch: () => {
-        if (!state.midiOut || !state.midiIn || !hasEditBufFetch) return Promise.resolve(null);
-        return waitForSelfTestReply(
-          () =>
-            midiApi.requestEditBufferFetch
-              ? midiApi.requestEditBufferFetch(ctx)
-              : midiApi.requestEditBuffer(ctx),
-          fetchTimeoutMs
-        );
-      },
-      readSlot: (addr) => {
-        if (!state.midiOut || !state.midiIn || !midiApi.requestPatch) return Promise.resolve(null);
-        return waitForSelfTestReply(
-          () => midiApi.requestPatch(ctx, addr, { isGroupFetch: false }),
-          fetchTimeoutMs
-        );
-      },
-      storeSlot: async (addr, patchObj) => {
-        if (!state.midiOut || !midiApi.storeSlotToHardware) return false;
-        const raw = patchApi.clone(patchObj);
-        const name = patchApi.getName(raw) || 'SELFTEST';
-        const hwPatch = patchApi.prepareHardwarePatch
-          ? patchApi.prepareHardwarePatch(raw, { isEmpty: false, name })
-          : raw;
-        const res = await midiApi.storeSlotToHardware(ctx, addr, hwPatch, {
-          name,
-          isEmpty: false,
-          isScratchStore: false,
-          isGroupStore: false,
-        });
-        return Boolean(res);
-      },
-      sleep,
-      channel: () => state.channel,
-      show,
-      timing: {
-        paramDelayMs: Math.max(12, midiApi.paramPushDelayMs ?? 0, midiApi.editThrottleMs ?? 20),
-        settleMs: 70,
-        storeSettleMs,
-        fetchGapMs,
-        estFetchMs: Math.max(220, fetchGapMs),
-        estStoreMs: Math.max(250, storeSettleMs),
-        ...(midiApi.selfTestTiming || {}),
-      },
-      info: {
-        portOut: state.midiOut?.name || '-',
-        portIn: state.midiIn?.name || '-',
-        channel: state.channel,
-        build: loadedBuildStamp || '',
-      },
-    };
-  }
-
-  async function openSelfTestDialog() {
-    const dlg = el.selftestDialog;
-    if (!dlg || dlg.open) return;
-    if (state.bankTransferActive || state.selftestActive) {
-      setActionStatus('Wait for the active transfer to finish first', 'error');
-      return;
-    }
-    if (!(await guardUnsavedChanges('run the hardware self-test'))) return;
-    if (!(await guardUnsavedGroup('run the hardware self-test'))) return;
-
-    const titleEl = optById('selftest-title');
-    const slotsNoteEl = optById('selftest-slots-note');
-    const scopeEl = optById('selftest-scope');
-    const blockedEl = optById('selftest-blocked');
-    const optionsPanel = optById('selftest-options-panel');
-    const progressWrap = optById('selftest-progress-wrap');
-    const statusTextEl = optById('selftest-status-text');
-    const progressPctEl = optById('selftest-progress-pct');
-    const progressBarEl = optById('selftest-progress-bar');
-    const reportEl = optById('selftest-report');
-    const chkRoundTrip = optById('chk-selftest-roundtrip');
-    const chkWhole = optById('chk-selftest-whole');
-    const chkAudible = optById('chk-selftest-audible');
-    const btnCopy = optById('btn-selftest-copy');
-    const btnClose = optById('btn-selftest-close');
-    const btnAbort = optById('btn-selftest-abort');
-    const btnRun = optById('btn-selftest-run');
-
-    if (titleEl) titleEl.textContent = `${meta.synthName} — Hardware Self-Test`;
-    if (chkRoundTrip) chkRoundTrip.checked = true;
-    if (chkWhole) chkWhole.checked = hasEditBufFetch;
-    if (chkAudible) chkAudible.checked = true;
-
-    const readOpts = () => ({
-      roundTrip: Boolean(chkRoundTrip?.checked),
-      wholePatch: Boolean(hasEditBufFetch && chkWhole?.checked),
-      audible: Boolean(chkAudible?.checked),
-    });
-
-    const previewRunner = createSelfTestRunner(buildSelfTestEnv());
-
-    const baseTitle = typeof document?.title === 'string' ? document.title : null;
-    const setTabTitle = (nextTitle) => {
-      if (baseTitle !== null) document.title = nextTitle;
-    };
-
-    let running = false;
-    let aborted = false;
-    let lastReport = '';
-
-    const setCheckboxesDisabled = (disabled) => {
-      if (chkRoundTrip) chkRoundTrip.disabled = disabled;
-      if (chkWhole) chkWhole.disabled = disabled || !hasEditBufFetch;
-      if (chkAudible) chkAudible.disabled = disabled;
-    };
-
-    const refreshScope = () => {
-      const opts = readOpts();
-      const info = previewRunner.plan(opts);
-      const anySelected = opts.roundTrip || opts.wholePatch || opts.audible;
-      const needsIn = opts.roundTrip || opts.wholePatch;
-
-      if (slotsNoteEl) {
-        slotsNoteEl.textContent = info.slots.length
-          ? `User slots touched: ${info.slots.map((s) => s.code).join(', ')} (last ${info.slots.length} user slot${info.slots.length === 1 ? '' : 's'}, excluding any scratch slot).`
-          : 'No user slots will be written with these options (only the live scratch patch).';
-      }
-
-      if (scopeEl) {
-        if (!anySelected) {
-          scopeEl.textContent = 'Select at least one test above.';
-        } else {
-          const parts = [];
-          if (info.scratchWrites > 0) parts.push(`${info.scratchWrites} scratch writes`);
-          if (info.slotStores > 0 && info.slots.length) {
-            parts.push(`${info.slotStores} stores across ${info.slots.map((s) => s.code).join(', ')}`);
-          }
-          if (opts.audible) parts.push('25 audible notes');
-          parts.push(info.durationText);
-          const notes = [];
-          if (info.dumpOnlyCount > 0) notes.push(`${info.dumpOnlyCount} dump-only, whole-patch path only`);
-          if (!hasEditBufFetch) notes.push('no Edit Buffer read-back on this synth — user slots + audible only');
-          const suffix = notes.length ? ` (${notes.join('; ')})` : '';
-          scopeEl.textContent = `Will test ${info.liveCount} live parameters — ${parts.join(', ')}.${suffix}`;
-        }
-      }
-
-      let blockReason = '';
-      if (!state.midiOut) {
-        blockReason = `Connect a To Synth port (${meta.synthName} MIDI IN) before running the self-test.`;
-      } else if (needsIn && !state.midiIn) {
-        blockReason = `Connect a From Synth port (${meta.synthName} MIDI OUT) to verify hardware read-back.`;
-      } else if (!anySelected) {
-        blockReason = 'Select at least one test to run.';
-      }
-
-      if (blockedEl) {
-        blockedEl.textContent = blockReason;
-        blockedEl.classList.toggle('hidden', !blockReason);
-      }
-      if (btnRun) btnRun.disabled = running || Boolean(blockReason);
-    };
-
-    // Reset UI to pre-run state
-    dlg.classList.remove('selftest-running');
-    optionsPanel?.classList.remove('hidden');
-    progressWrap?.classList.add('hidden');
-    progressWrap?.classList.remove('is-done', 'is-error');
-    if (progressBarEl) progressBarEl.style.width = '0%';
-    if (progressPctEl) progressPctEl.textContent = '0%';
-    if (statusTextEl) statusTextEl.textContent = 'Preparing…';
-    reportEl?.classList.add('hidden');
-    if (reportEl) reportEl.textContent = '';
-    btnCopy?.classList.add('hidden');
-    btnAbort?.classList.add('hidden');
-    if (btnClose) {
-      btnClose.textContent = 'Cancel';
-      btnClose.disabled = false;
-    }
-    if (btnRun) {
-      btnRun.textContent = 'Run Self-Test';
-      btnRun.classList.remove('hidden');
-    }
-    setCheckboxesDisabled(false);
-    refreshScope();
-
-    const onOptChange = () => refreshScope();
-
-    const onRun = async () => {
-      if (running) return;
-      const opts = readOpts();
-
-      running = true;
-      aborted = false;
-      lastReport = '';
-      state.selftestActive = true;
-      cancelParamPush();
-      clearEditThrottle();
-      kbdController.releaseAll(false);
-
-      dlg.classList.add('selftest-running');
-      setTabTitle(`🧪 0% ${meta.synthName}`);
-      setCheckboxesDisabled(true);
-      progressWrap?.classList.remove('hidden', 'is-done', 'is-error');
-      if (progressBarEl) progressBarEl.style.width = '2%';
-      if (progressPctEl) progressPctEl.textContent = '0%';
-      if (statusTextEl) statusTextEl.textContent = 'Starting hardware self-test…';
-      reportEl?.classList.remove('hidden');
-      if (reportEl) reportEl.textContent = '';
-      btnRun?.classList.add('hidden');
-      btnAbort?.classList.remove('hidden');
-      if (btnAbort) btnAbort.disabled = false;
-      btnCopy?.classList.remove('hidden');
-      if (btnClose) btnClose.disabled = true;
-
-      // Snapshot user's current scratch patch & UI state so live sliders can animate
-      // without clobbering localStorage, then restore cleanly in finally.
-      const savedScratch = {
-        patch: patchApi.clone(state.patch),
-        cleanPatch: patchApi.clone(state.cleanPatch),
-        origin: { ...state.origin },
-        scratchDirty: state.scratchDirty,
-        comparingOriginal: state.comparingOriginal,
-      };
-
-      const showLivePatch = (workPatch) => {
-        if (!workPatch) return;
-        state.patch = patchApi.clone(workPatch);
-        state.cleanPatch = state.patch;
-        state.comparingOriginal = false;
-        paramControls.syncAll();
-        updateAllEnvelopePreviews();
-        uiApi.syncCustomControls?.(ctx, state.patch);
-      };
-
-      const runner = createSelfTestRunner(buildSelfTestEnv({ show: showLivePatch }));
-      let result = null;
-      try {
-        result = await runner.run(opts, {
-          isAborted: () => aborted,
-          onProgress: ({ fraction, text, hasFailure }) => {
-            const pct = Math.max(0, Math.min(100, Math.round((fraction || 0) * 100)));
-            if (progressBarEl) progressBarEl.style.width = `${pct}%`;
-            if (progressPctEl) progressPctEl.textContent = `${pct}%`;
-            if (statusTextEl && text) statusTextEl.textContent = text;
-            if (running) {
-              setTabTitle(`${hasFailure ? '⚠️' : '🧪'} ${pct}% ${meta.synthName}`);
-            }
-          },
-          onReport: (text) => {
-            lastReport = text;
-            if (reportEl) {
-              const nearBottom =
-                reportEl.scrollHeight - reportEl.scrollTop - reportEl.clientHeight < 36;
-              reportEl.textContent = text;
-              if (nearBottom) reportEl.scrollTop = reportEl.scrollHeight;
-            }
-          },
-        });
-      } finally {
-        running = false;
-        state.selftestActive = false;
-        state.selftestFetchResolver = null;
-
-        state.patch = savedScratch.patch;
-        state.cleanPatch = savedScratch.cleanPatch;
-        state.origin = savedScratch.origin;
-        state.scratchDirty = savedScratch.scratchDirty;
-        state.comparingOriginal = savedScratch.comparingOriginal;
-        refreshAllControls();
-        renderBankSidebar();
-        if (state.midiOut) {
-          sendScratchLive(
-            state.comparingOriginal ? state.cleanPatch : state.patch,
-            { label: state.origin.label, quiet: true }
-          );
-        }
-
-        dlg.classList.remove('selftest-running');
-        setCheckboxesDisabled(false);
-        btnAbort?.classList.add('hidden');
-        if (btnClose) {
-          btnClose.textContent = 'Close';
-          btnClose.disabled = false;
-        }
-        if (btnRun) {
-          btnRun.textContent = 'Run Again';
-          btnRun.classList.remove('hidden');
-        }
-        if (lastReport) btnCopy?.classList.remove('hidden');
-        if (reportEl) reportEl.scrollTop = 0;
-
-        const ok = Boolean(result && !result.aborted && !result.fatal && result.failures === 0);
-        setTabTitle(`${ok ? '✅' : '⚠️'} ${meta.synthName}`);
-        progressWrap?.classList.toggle('is-done', ok);
-        progressWrap?.classList.toggle('is-error', !ok);
-        if (progressBarEl) progressBarEl.style.width = '100%';
-        if (progressPctEl) progressPctEl.textContent = '100%';
-        if (statusTextEl) {
-          const knownSuffix = result?.knownCount
-            ? ` (${result.knownCount} known quirk${result.knownCount === 1 ? '' : 's'})`
-            : '';
-          statusTextEl.textContent = result?.aborted
-            ? 'Self-test stopped — slots restored where possible'
-            : result?.fatal
-              ? `❌ Stopped: ${result.fatal}`
-              : ok
-                ? `✅ Self-test complete — 0 failures${knownSuffix}`
-                : `❌ Self-test complete — ${result?.failures ?? 0} failure${result?.failures === 1 ? '' : 's'}${knownSuffix}`;
-        }
-        refreshScope();
-      }
-    };
-
-    const onAbort = () => {
-      if (!running) return;
-      aborted = true;
-      if (btnAbort) btnAbort.disabled = true;
-      if (statusTextEl) statusTextEl.textContent = 'Stopping and restoring slots…';
-      if (state.selftestFetchResolver) {
-        const fn = state.selftestFetchResolver;
-        state.selftestFetchResolver = null;
-        fn(null);
-      }
-    };
-
-    const onCopy = async () => {
-      if (!lastReport) return;
-      try {
-        await navigator.clipboard.writeText(lastReport);
-        if (btnCopy) {
-          const orig = btnCopy.textContent;
-          btnCopy.textContent = 'Copied!';
-          setTimeout(() => {
-            if (btnCopy) btnCopy.textContent = orig;
-          }, 1400);
-        }
-      } catch {
-        setActionStatus('Clipboard copy unavailable', 'error');
-      }
-    };
-
-    const cleanup = () => {
-      chkRoundTrip?.removeEventListener('change', onOptChange);
-      chkWhole?.removeEventListener('change', onOptChange);
-      chkAudible?.removeEventListener('change', onOptChange);
-      btnRun?.removeEventListener('click', onRun);
-      btnAbort?.removeEventListener('click', onAbort);
-      btnCopy?.removeEventListener('click', onCopy);
-      btnClose?.removeEventListener('click', onClose);
-      dlg.removeEventListener('cancel', onNativeCancel);
-    };
-
-    const onClose = () => {
-      if (running) return;
-      if (baseTitle !== null) document.title = baseTitle;
-      cleanup();
-      if (dlg.open) dlg.close();
-    };
-
-    const onNativeCancel = (e) => {
-      e.preventDefault();
-      if (!running) onClose();
-    };
-
-    chkRoundTrip?.addEventListener('change', onOptChange);
-    chkWhole?.addEventListener('change', onOptChange);
-    chkAudible?.addEventListener('change', onOptChange);
-    btnRun?.addEventListener('click', onRun);
-    btnAbort?.addEventListener('click', onAbort);
-    btnCopy?.addEventListener('click', onCopy);
-    btnClose?.addEventListener('click', onClose);
-    dlg.addEventListener('cancel', onNativeCancel);
-
-    dlg.showModal();
-  }
-
   function openDeepDiveTab(tabId, { scroll = true } = {}) {
     if (el.deepDrawer) el.deepDrawer.open = true;
     (paneRoot.querySelectorAll ? paneRoot : document).querySelectorAll('.deep-tab').forEach((btn) => {
@@ -1531,18 +892,15 @@ export function createEditorEngine(driver, hostCtx = null) {
         blinkMidiLed('in', handled === false ? 'ignored' : 'active');
       }
     },
-    onKbdMessage: handleKbdMidiMessage,
+    onKbdMessage: (event) => kbdBridge.handleKbdMidiMessage(event),
     onConnectionChange: (info) => {
-      if (info.kbdChanged) releaseKbdNotes(false);
+      if (info.kbdChanged) kbdBridge.releaseKbdNotes(false);
       state.midiAccess = info.midiAccess;
       state.kbdIn = info.kbdIn;
       state.midiIn = info.midiIn;
       state.midiOut = info.midiOut;
       if (info.outChanged) {
-        kbdHeldNotes.clear();
-        kbdSustainChannel = null;
-        clearMidiHeldNoteDisplay();
-        syncHeldMidiLeds();
+        kbdBridge.clearHeldState();
         cancelParamPush();
         clearEditThrottle();
       }
@@ -1968,7 +1326,6 @@ export function createEditorEngine(driver, hostCtx = null) {
     beforeSave,
     confirmClearSlot,
     confirmReplaceScratch,
-    confirmReplaceSlotFromFetch,
     confirmRevertFile,
   } = createUnsavedGuards(promptUnsaved, {
     synthName: meta.synthName,
@@ -2142,48 +1499,34 @@ export function createEditorEngine(driver, hostCtx = null) {
     return finalize(false);
   }
 
-  function storeSingleSlotToSynth(slotKey) {
-    const activeKey = addressing.isWritableOrigin(state.origin)
-      ? addressing.originToGroupSlotKey(state.workingBank, state.origin)
-      : null;
-    const slotMeta = addressing.getSlotMeta(state.workingBank, slotKey);
-    if (slotKey === activeKey && state.scratchDirty) {
-      if (!ensureMidiOut()) return;
-      return storeScratchToAddress(slotMeta.addr, currentPatchName(), { writeToSynth: true });
-    }
+  const getChangedParamNames = (a, b) =>
+    diffPatches(a, b, { skipDumpOnly: false }).units.map(
+      (u) => u.param.name || u.param.label || u.param.shortName || String(u.id)
+    );
 
-    const slot = bankStore.getSlot(state.workingBank, slotKey);
-    if (!slot) return;
-    if (!ensureMidiOut()) return;
-
-    const rawPatch = patchApi.clone(bankStore.getSlotPatch(slot));
-    const hwPatch = patchApi.prepareHardwarePatch
-      ? patchApi.prepareHardwarePatch(rawPatch, {
-          isEmpty: false,
-          name: slot.name || '',
-        })
-      : rawPatch;
-
-    const finalizeSingleStore = (sent) => {
-      if (!sent) return;
-      slot.virgin = false;
-      slot.synced = true;
-      storeMod.saveWorkingBank(state.workingBank);
-      renderBankSidebar();
-      setActionStatus(`Stored "${slot.name || slotMeta.code}" to ${meta.synthName} slot ${slotMeta.code}`, 'ok');
-    };
-
-    const res = midiApi.storeSlotToHardware(ctx, slotMeta.addr, hwPatch, {
-      name: slot.name || '',
-      isEmpty: false,
-      isScratchStore: false,
-      isGroupStore: false,
-    });
-    if (res && typeof res.then === 'function') {
-      return res.then((v) => finalizeSingleStore(Boolean(v)));
-    }
-    finalizeSingleStore(Boolean(res));
-  }
+  const storeSingleSlotToSynth = createStoreSlotFlow({
+    synthName: meta.synthName,
+    state,
+    midiApi,
+    patchApi,
+    bankStore,
+    addressing,
+    storeMod,
+    promptUnsaved,
+    waitForGroupSlotReply,
+    storeScratchToAddress,
+    loadIntoScratch,
+    markBankModified,
+    renderBankSidebar,
+    setActionStatus,
+    ensureMidiOut,
+    currentPatchName,
+    isDisposablePatchName,
+    resolveFetchedSlotName,
+    getChangedParamNames,
+    blinkMidiLed,
+    getCtx: () => ctx,
+  });
 
   // ==================== SIDEBAR CONTROLLER ====================
   const groupSidebar = createGroupSidebar({
@@ -2222,7 +1565,7 @@ export function createEditorEngine(driver, hostCtx = null) {
       const sm = addressing.getSlotMeta(state.workingBank, key);
       storeScratchToAddress(sm.addr, currentPatchName(), { writeToSynth: false });
     },
-    onStoreSlotToSynth: (key) => storeSingleSlotToSynth(key),
+    onStoreSlotToSynth: (key, opts) => storeSingleSlotToSynth(key, opts),
     onCommitRename: (slotKey, trimmed) => {
       const slot = bankStore.getSlot(state.workingBank, slotKey);
       const sm = addressing.getSlotMeta(state.workingBank, slotKey);
@@ -2448,82 +1791,47 @@ export function createEditorEngine(driver, hostCtx = null) {
     });
   }
 
-  async function fetchSingleSlotFromHardware(slotKey) {
-    if (state.bankTransferActive || pendingSingleGroupFetch) return;
-    if (!ensureMidiOut()) return;
-    if (!state.midiIn) {
-      setActionStatus(`Select a From Synth port (${meta.synthName} MIDI OUT) to Fetch slot`, 'error');
-      return;
-    }
-    const sm = addressing.getSlotMeta(state.workingBank, slotKey);
-    if (!(await guardUnsavedChanges(`fetch ${sm.code} from ${meta.synthName}`))) return;
-
-    const currentSlot = bankStore.getSlot(state.workingBank, slotKey);
-    if (!currentSlot) return;
-    const currentName = currentSlot.name || bankStore.getSlotPatch(currentSlot)?.name || '';
-    if (!currentSlot.virgin && !currentSlot.synced && !isDisposablePatchName(currentName)) {
-      if (!(await confirmReplaceSlotFromFetch(sm.code, currentName))) return;
-    }
-
-    const timeoutMs = Math.max(2500, midiApi.groupFetchTimeoutMs ?? 0);
-    setActionStatus(`Fetching ${sm.code} from ${meta.synthName}…`);
-    const replyPromise = new Promise((resolve) => {
-      const finish = (res) => {
-        clearTimeout(timer);
-        resolve(res);
-      };
-      const timer = setTimeout(() => {
-        if (pendingSingleGroupFetch?.resolve === finish) {
-          pendingSingleGroupFetch = null;
-        }
-        resolve(null);
-      }, timeoutMs);
-      pendingSingleGroupFetch = { slotKey, code: sm.code, resolve: finish };
-    });
-
-    blinkMidiLed('out');
-    if (midiApi.requestPatch) {
-      await midiApi.requestPatch(ctx, sm.addr, { isGroupFetch: false });
-    } else if (midiApi.requestGroupSlot) {
-      await midiApi.requestGroupSlot(ctx, sm.addr);
-    }
-
-    const res = await replyPromise;
-    if (!res) {
-      setActionStatus(
-        `No SysEx response fetching ${sm.code} — check ${meta.synthName} MIDI OUT → From Synth`,
-        'error'
-      );
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const prevSlot = bankStore.getSlot(state.workingBank, slotKey);
-    const rawName =
-      res.patchName !== null && res.patchName !== undefined
-        ? res.patchName
-        : patchApi.getName(res.patch);
-    const finalName = resolveFetchedSlotName(prevSlot, res.patch, rawName) || `Patch ${sm.code}`;
-    const nextPatch = patchApi.clone(res.patch);
-    patchApi.setName(nextPatch, finalName);
-
-    bankStore.setSlotPatch(prevSlot, nextPatch);
-    prevSlot.name = finalName;
-    if (!prevSlot.created) prevSlot.created = now;
-    prevSlot.updated = now;
-    prevSlot.empty = false;
-    prevSlot.virgin = false;
-    prevSlot.synced = true;
-    prevSlot.diskSynced = false;
-    markBankModified(true);
-
-    const slotOrigin = addressing.addressToOrigin(sm.addr, finalName, { isEmpty: false });
-    loadIntoScratch(nextPatch, slotOrigin, {
-      sendToSynth: !res.isLiveSlot,
-      patchName: finalName,
-      statusMsg: `Fetched ${sm.code} ("${finalName}") into Group & Scratch`,
-    });
-  }
+  const fetchSingleSlotFromHardware = createFetchSlotFlow({
+    synthName: meta.synthName,
+    state,
+    patchApi,
+    bankStore,
+    addressing,
+    storeMod,
+    promptUnsaved,
+    guardUnsavedChanges,
+    requestSingleSlot: (slotKey, sm) => {
+      if (pendingSingleGroupFetch) return Promise.resolve(null);
+      const timeoutMs = Math.max(2500, midiApi.groupFetchTimeoutMs ?? 0);
+      const replyPromise = new Promise((resolve) => {
+        const finish = (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        };
+        const timer = setTimeout(() => {
+          if (pendingSingleGroupFetch?.resolve === finish) {
+            pendingSingleGroupFetch = null;
+          }
+          resolve(null);
+        }, timeoutMs);
+        pendingSingleGroupFetch = { slotKey, code: sm.code, resolve: finish };
+      });
+      blinkMidiLed('out');
+      const req = midiApi.requestPatch
+        ? midiApi.requestPatch(ctx, sm.addr, { isGroupFetch: false })
+        : midiApi.requestGroupSlot?.(ctx, sm.addr);
+      Promise.resolve(req).catch(() => {});
+      return replyPromise;
+    },
+    loadIntoScratch,
+    markBankModified,
+    renderBankSidebar,
+    setActionStatus,
+    ensureMidiOut,
+    isDisposablePatchName,
+    resolveFetchedSlotName,
+    getChangedParamNames,
+  });
 
   async function fetchWholeGroupFromHardware({ skipGuard = false } = {}) {
     if (state.bankTransferActive) {
@@ -3080,6 +2388,14 @@ export function createEditorEngine(driver, hostCtx = null) {
     },
   };
 
+  const { openSelfTestDialog } = createSelfTestController({
+    driver,
+    patchApi,
+    paramsApi,
+    ctx,
+    getLoadedBuildStamp: () => loadedBuildStamp,
+  });
+
   // ==================== STATIC SELECTS & EVENT WIRING ====================
   function populateStaticSelects() {
     if (!isSharedHost) {
@@ -3118,25 +2434,11 @@ export function createEditorEngine(driver, hostCtx = null) {
     kbdController.bind();
 
     if (!isSharedHost) {
-      window.addEventListener('focus', () => {
-        windowFocused = true;
-      });
-      window.addEventListener('blur', () => {
-        windowFocused = false;
-        releaseKbdNotes(false);
-      });
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          windowFocused = false;
-          releaseKbdNotes(false);
-        } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
-          windowFocused = true;
-        }
-      });
+      kbdBridge.bindFocusListeners();
 
       el.midiChannel.addEventListener('change', () => {
         kbdController.releaseAll(false);
-        releaseKbdNotes(false);
+        kbdBridge.releaseKbdNotes(false);
         state.channel = Number(el.midiChannel.value) || defaultChannel;
         clearEditThrottle();
         el.midiChannel.blur();
@@ -3816,537 +3118,16 @@ export function createEditorEngine(driver, hostCtx = null) {
 /**
  * Multi-Mode Rack Editor Shell (N >= 2 sibling megadivs under one shared Top Bar & MIDI Host).
  * Single-mode synths use createEditorEngine(driver) directly (the N = 1 case).
+ *
+ * Keep this exact function signature in editor-engine.js: tests/run_all.sh patches
+ * it to capture multi-mode drivers for contract verification.
  */
 export function createMultiModeEditor({ shared, modes, initialModeId = null }) {
-  const initialIndex = Math.max(
-    0,
-    initialModeId ? modes.findIndex((m) => m.id === initialModeId) : 0
-  );
-  const normalizedModes = modes.map((m, i) => ({
-    ...m,
-    idPrefix: m.idPrefix !== undefined ? m.idPrefix : i === 0 ? '' : m.id,
-  }));
-
-  mountMultiModeChrome({ shared, modes: normalizedModes, activeModeIndex: initialIndex });
-
-  const GLOBAL_KBD_PORT_STORAGE_KEY = 'webmidi-editors-kbd-in-v1';
-  const KBD_PERF_CCS = new Set([1, 2, 4, 7, 10, 11, 64, 66, 67, 120, 121, 123]);
-  const sharedMeta = shared.meta;
-  const defaultChannel = sharedMeta.defaultChannel ?? 1;
-
-  const topEl = {
-    midiKbdIn: document.getElementById('midi-kbd-in'),
-    midiIn: document.getElementById('midi-in'),
-    midiOut: document.getElementById('midi-out'),
-    ledMidiKbd: optById('led-midi-kbd'),
-    ledMidiIn: optById('led-midi-in'),
-    ledMidiOut: optById('led-midi-out'),
-    midiChannel: document.getElementById('midi-channel'),
-    btnRefreshMidi: document.getElementById('btn-refresh-midi'),
-    midiStatus: document.getElementById('midi-status'),
-    midiBanner: document.getElementById('midi-banner'),
-    modeSwitch: optById('mode-switch'),
-    modeStage: optById('mode-stage'),
-    modeFlipper: optById('mode-flipper'),
-    setupGuideDialog: optById('setup-guide-dialog'),
-    chkSetupDontShow: optById('chk-setup-dont-show'),
-    btnSetupClose: optById('btn-setup-close'),
-    btnOpenSetupGuide: optById('btn-open-setup-guide'),
-    btnOpenSelftest: optById('btn-open-selftest'),
-  };
-
-  let activeModeId = normalizedModes[initialIndex].id;
-  let flipTimer = null;
-  let flipping = false;
-  let channel = defaultChannel;
-  let midiIn = null;
-  let midiOut = null;
-  let setupGuideDismissed = false;
-  const kbdHeldNotes = new Map();
-  let kbdSustainChannel = null;
-  let windowFocused =
-    !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
-  const midiLedTimers = { kbd: null, in: null, out: null };
-  const enginesById = new Map();
-  const faceById = new Map();
-
-  function getActiveEngine() {
-    return enginesById.get(activeModeId);
-  }
-
-  function loadSharedPrefs() {
-    try {
-      return JSON.parse(localStorage.getItem(sharedMeta.prefsStorageKey) || '{}') || {};
-    } catch {
-      return {};
-    }
-  }
-
-  function saveSharedPrefs(patch = {}) {
-    try {
-      const prev = loadSharedPrefs();
-      const next = {
-        ...prev,
-        midiInName: midiIn?.name ?? prev.midiInName ?? '',
-        midiOutName: midiOut?.name ?? prev.midiOutName ?? '',
-        channel,
-        setupGuideDismissed,
-        ...patch,
-      };
-      localStorage.setItem(sharedMeta.prefsStorageKey, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  function loadGlobalKbdPortName() {
-    try {
-      return localStorage.getItem(GLOBAL_KBD_PORT_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  }
-
-  function saveGlobalKbdPortName(name) {
-    try {
-      localStorage.setItem(GLOBAL_KBD_PORT_STORAGE_KEY, name || '');
-    } catch {
-      // Ignore
-    }
-  }
-
-  function syncHeldMidiLeds() {
-    const extHeld = kbdHeldNotes.size > 0 || kbdSustainChannel !== null;
-    let qwertyHeld = false;
-    for (const eng of enginesById.values()) {
-      if (eng.hasActiveKbdNotes()) {
-        qwertyHeld = true;
-        break;
-      }
-    }
-    topEl.ledMidiKbd?.classList.toggle('held', extHeld);
-    topEl.ledMidiOut?.classList.toggle('held', extHeld || qwertyHeld);
-  }
-
-  function blinkMidiLed(which, style = 'active') {
-    const led =
-      which === 'kbd' ? topEl.ledMidiKbd :
-      which === 'in' ? topEl.ledMidiIn :
-      which === 'out' ? topEl.ledMidiOut : null;
-    if (!led) return;
-    if (style === 'ignored') {
-      if (!led.classList.contains('active')) led.classList.add('ignored');
-    } else {
-      led.classList.remove('ignored');
-      led.classList.add('active');
-    }
-    if (midiLedTimers[which]) clearTimeout(midiLedTimers[which]);
-    midiLedTimers[which] = setTimeout(() => {
-      midiLedTimers[which] = null;
-      led.classList.remove('active', 'ignored');
-    }, 110);
-  }
-
-  function isWindowFocused() {
-    if (!windowFocused || document.hidden) return false;
-    if (typeof document.hasFocus === 'function') return document.hasFocus();
-    return true;
-  }
-
-  function anyTransferActive() {
-    for (const eng of enginesById.values()) {
-      if (eng.state.bankTransferActive || eng.state.selftestActive) return true;
-    }
-    return false;
-  }
-
-  function releaseKbdNotes(sendPanicCC = false) {
-    let sentAny = false;
-    if (midiOut && kbdHeldNotes.size > 0) {
-      for (const [note, ch] of kbdHeldNotes) {
-        try {
-          midiOut.send([0x80 | ((ch - 1) & 0x0F), note & 0x7F, 0]);
-          getActiveEngine()?.onExternalNotePlayed(note, 0);
-          sentAny = true;
-        } catch {
-          // Ignore
-        }
-      }
-    }
-    kbdHeldNotes.clear();
-    for (const eng of enginesById.values()) eng.clearExternalNotes?.();
-    if (midiOut && kbdSustainChannel !== null) {
-      try {
-        midiOut.send([0xB0 | ((kbdSustainChannel - 1) & 0x0F), 64, 0]);
-        sentAny = true;
-      } catch {
-        // Ignore
-      }
-    }
-    kbdSustainChannel = null;
-    syncHeldMidiLeds();
-    if (sendPanicCC && midiOut) {
-      try {
-        midiOut.send([0xB0 | ((channel - 1) & 0x0F), 123, 0]);
-        sentAny = true;
-      } catch {
-        // Ignore
-      }
-    }
-    if (sentAny) blinkMidiLed('out');
-  }
-
-  function handleKbdMidiMessage(event) {
-    const data = event?.data;
-    if (!data || data.length === 0) return;
-    const status = data[0];
-    if (status >= 0xF0) return;
-    if (!isWindowFocused()) return;
-
-    blinkMidiLed('kbd');
-    const busy = anyTransferActive();
-    const type = status & 0xF0;
-    const outStatus = type | ((channel - 1) & 0x0F);
-    let outBytes = null;
-    let noteEvent = null;
-
-    if (type === 0x80 && data.length >= 3) {
-      const note = data[1] & 0x7F;
-      const ch = kbdHeldNotes.get(note) ?? channel;
-      kbdHeldNotes.delete(note);
-      outBytes = [0x80 | ((ch - 1) & 0x0F), note, data[2] & 0x7F];
-      noteEvent = [note, 0];
-    } else if (type === 0x90 && data.length >= 3) {
-      const note = data[1] & 0x7F;
-      const vel = data[2] & 0x7F;
-      if (vel === 0) {
-        const ch = kbdHeldNotes.get(note) ?? channel;
-        kbdHeldNotes.delete(note);
-        outBytes = [0x90 | ((ch - 1) & 0x0F), note, 0];
-        noteEvent = [note, 0];
-      } else if (!busy) {
-        kbdHeldNotes.set(note, channel);
-        outBytes = [outStatus, note, vel];
-        noteEvent = [note, vel];
-      }
-    } else if (type === 0xA0 && data.length >= 3) {
-      if (!busy) outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
-    } else if (type === 0xB0 && data.length >= 3) {
-      const cc = data[1] & 0x7F;
-      const val = data[2] & 0x7F;
-      if (KBD_PERF_CCS.has(cc)) {
-        if (cc === 120 || cc === 123) {
-          kbdHeldNotes.clear();
-          kbdSustainChannel = null;
-          for (const eng of enginesById.values()) eng.clearExternalNotes?.();
-          outBytes = [outStatus, cc, val];
-        } else if (!busy) {
-          if (cc === 64) kbdSustainChannel = val >= 64 ? channel : null;
-          else if (cc === 121) kbdSustainChannel = null;
-          outBytes = [outStatus, cc, val];
-        }
-      }
-    } else if (type === 0xD0 && data.length >= 2) {
-      if (!busy) outBytes = [outStatus, data[1] & 0x7F];
-    } else if (type === 0xE0 && data.length >= 3) {
-      if (!busy) outBytes = [outStatus, data[1] & 0x7F, data[2] & 0x7F];
-    }
-
-    syncHeldMidiLeds();
-    if (noteEvent) {
-      getActiveEngine()?.onExternalNotePlayed(noteEvent[0], noteEvent[1]);
-    }
-    if (!outBytes || !midiOut) return;
-    try {
-      midiOut.send(outBytes);
-      blinkMidiLed('out');
-    } catch {
-      // Ignore
-    }
-  }
-
-  function openSetupGuide() {
-    if (!topEl.setupGuideDialog || topEl.setupGuideDialog.open) return;
-    if (topEl.chkSetupDontShow) topEl.chkSetupDontShow.checked = Boolean(setupGuideDismissed);
-    topEl.setupGuideDialog.showModal();
-  }
-
-  function closeSetupGuide() {
-    if (!topEl.setupGuideDialog) return;
-    if (topEl.chkSetupDontShow) {
-      const next = Boolean(topEl.chkSetupDontShow.checked);
-      if (next !== setupGuideDismissed) {
-        setupGuideDismissed = next;
-        saveSharedPrefs({ setupGuideDismissed });
-      }
-    }
-    if (topEl.setupGuideDialog.open) topEl.setupGuideDialog.close();
-  }
-
-  const sharedMidiHost = createWebMidiHost({
-    synthName: sharedMeta.hostSynthName || sharedMeta.synthName,
-    readyLogMessage: sharedMeta.readyLogMessage || undefined,
-    portNameMatch: sharedMeta.portNameMatch || undefined,
-    elements: {
-      midiKbdIn: topEl.midiKbdIn,
-      midiIn: topEl.midiIn,
-      midiOut: topEl.midiOut,
-      btnRefreshMidi: topEl.btnRefreshMidi,
-      midiStatus: topEl.midiStatus,
-      midiBanner: topEl.midiBanner,
-    },
-    getSavedPortNames: () => {
-      const p = loadSharedPrefs();
-      return {
-        kbdInName: loadGlobalKbdPortName(),
-        inName: p.midiInName,
-        outName: p.midiOutName,
-      };
-    },
-    onMidiMessage: (event) => {
-      const data = event?.data;
-      const handled = getActiveEngine()?.onSharedMidiMessage(event);
-      if (data?.length && data[0] < 0xF8) {
-        blinkMidiLed('in', handled === false ? 'ignored' : 'active');
-      }
-    },
-    onKbdMessage: handleKbdMidiMessage,
-    onConnectionChange: (info) => {
-      if (info.kbdChanged) releaseKbdNotes(false);
-      midiIn = info.midiIn;
-      midiOut = info.midiOut;
-      if (info.outChanged) {
-        kbdHeldNotes.clear();
-        kbdSustainChannel = null;
-        for (const eng of enginesById.values()) eng.clearExternalNotes?.();
-        syncHeldMidiLeds();
-      }
-      if (info.userInitiated) {
-        if (info.kbdChanged) saveGlobalKbdPortName(info.kbdIn?.name ?? '');
-        if (info.inChanged || info.outChanged) saveSharedPrefs();
-        if (info.kbdIn && info.midiIn && info.kbdIn.id === info.midiIn.id) {
-          getActiveEngine()?.ctx.setActionStatus(
-            `Keyboard matches From Synth — disable Local Control on ${sharedMeta.synthName} to avoid double notes`
-          );
-        }
-      }
-      for (const eng of enginesById.values()) {
-        eng.onSharedConnectionChange(info);
-      }
-      if (info.outChanged && info.midiOut) {
-        if (shared.chrome?.setupGuide?.logHint) {
-          getActiveEngine()?.ctx.logMidi('info', shared.chrome.setupGuide.logHint);
-        }
-        if (topEl.setupGuideDialog && !setupGuideDismissed && !topEl.setupGuideDialog.open) {
-          openSetupGuide();
-        }
-      }
-    },
-    logMidi: (type, msg, bytes) => getActiveEngine()?.ctx.logMidi(type, msg, bytes),
-    setActionStatus: (text, tone) => getActiveEngine()?.ctx.setActionStatus(text, tone),
+  return createMultiModeEditorImpl({
+    shared,
+    modes,
+    initialModeId,
+    createEditorEngine,
+    probeLoadedBuildStamp,
   });
-
-  function updateModeButtons() {
-    topEl.modeSwitch?.querySelectorAll?.('.mode-switch-btn').forEach((btn) => {
-      const on = btn.dataset?.modeId === activeModeId;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-  }
-
-  function finishFlip(prevId, nextId) {
-    if (flipTimer) {
-      clearTimeout(flipTimer);
-      flipTimer = null;
-    }
-    flipping = false;
-    topEl.modeStage?.classList.remove('is-flipping');
-    topEl.modeFlipper?.classList.remove('flip-forward', 'flip-reverse', 'flip-animating');
-    for (const [id, face] of faceById) {
-      face.classList.remove('flip-front', 'flip-back');
-      face.classList.toggle('active', id === nextId);
-      face.classList.toggle('inactive', id !== nextId);
-    }
-    if (prevId && prevId !== nextId) {
-      if (document.body?.style) document.body.style.paddingBottom = '';
-    }
-  }
-
-  function switchMode(targetId, payload = null) {
-    if (!enginesById.has(targetId) || targetId === activeModeId) {
-      if (payload && enginesById.has(targetId)) {
-        const eng = enginesById.get(targetId);
-        eng.driver.ui?.onModeEnter?.(eng.ctx, payload);
-      }
-      return false;
-    }
-    if (anyTransferActive()) {
-      getActiveEngine()?.ctx.setActionStatus('Wait for active transfer to finish before switching mode', 'error');
-      return false;
-    }
-
-    const prevId = activeModeId;
-    const prevIdx = normalizedModes.findIndex((m) => m.id === prevId);
-    const nextIdx = normalizedModes.findIndex((m) => m.id === targetId);
-    const prevEng = enginesById.get(prevId);
-    const nextEng = enginesById.get(targetId);
-
-    prevEng?.releaseActiveNotes();
-    releaseKbdNotes(false);
-
-    if (flipping) finishFlip(prevId, activeModeId);
-
-    activeModeId = targetId;
-    updateModeButtons();
-
-    prevEng?.driver.ui?.onModeLeave?.(prevEng.ctx);
-    nextEng?.driver.ui?.onModeEnter?.(nextEng.ctx, payload);
-
-    const prevFace = faceById.get(prevId);
-    const nextFace = faceById.get(targetId);
-    const prefersReduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const canAnimate =
-      !prefersReduced &&
-      Boolean(topEl.modeStage && topEl.modeFlipper && prevFace && nextFace) &&
-      typeof window.requestAnimationFrame === 'function' &&
-      typeof getComputedStyle === 'function';
-
-    if (!canAnimate) {
-      finishFlip(prevId, targetId);
-      return true;
-    }
-
-    flipping = true;
-    const forward = nextIdx > prevIdx;
-    topEl.modeStage.classList.add('is-flipping');
-    prevFace.classList.remove('active', 'inactive');
-    nextFace.classList.remove('active', 'inactive');
-    prevFace.classList.add('flip-front');
-    nextFace.classList.add('flip-back');
-    topEl.modeFlipper.classList.remove('flip-forward', 'flip-reverse', 'flip-animating');
-    void topEl.modeFlipper.offsetWidth;
-
-    const onEnd = (e) => {
-      if (e && e.target !== topEl.modeFlipper) return;
-      topEl.modeFlipper.removeEventListener('transitionend', onEnd);
-      finishFlip(prevId, targetId);
-    };
-    topEl.modeFlipper.addEventListener('transitionend', onEnd);
-    topEl.modeFlipper.classList.add('flip-animating', forward ? 'flip-forward' : 'flip-reverse');
-    flipTimer = setTimeout(() => {
-      topEl.modeFlipper.removeEventListener('transitionend', onEnd);
-      finishFlip(prevId, targetId);
-    }, 620);
-
-    return true;
-  }
-
-  for (const m of normalizedModes) {
-    const faceEl = document.getElementById(`mode-face-${m.id}`);
-    if (faceEl) faceById.set(m.id, faceEl);
-    const eng = createEditorEngine(m.driver, {
-      idPrefix: m.idPrefix,
-      skipChromeMount: true,
-      sharedMidiHost,
-      isActive: () => activeModeId === m.id,
-      syncHeldMidiLeds,
-      blinkMidiLed,
-      switchMode,
-      getModeEngine: (id) => enginesById.get(id) || null,
-      onKbdPrefChange: (prefs) => {
-        for (const [id, other] of enginesById) {
-          if (id !== m.id) other.syncKbdPrefs(prefs);
-        }
-      },
-    });
-    enginesById.set(m.id, eng);
-  }
-
-  async function boot() {
-    if (!window.name && sharedMeta.windowName) window.name = sharedMeta.windowName;
-
-    for (let ch = 1; ch <= 16; ch++) {
-      const opt = document.createElement('option');
-      opt.value = String(ch);
-      opt.textContent = ch === defaultChannel ? `${ch} (def)` : String(ch);
-      topEl.midiChannel.appendChild(opt);
-    }
-
-    const prefs = loadSharedPrefs();
-    if (prefs.channel >= 1 && prefs.channel <= 16) channel = prefs.channel;
-    if (typeof prefs.setupGuideDismissed === 'boolean') {
-      setupGuideDismissed = prefs.setupGuideDismissed;
-    }
-    topEl.midiChannel.value = String(channel);
-
-    sharedMidiHost.bind();
-    window.addEventListener('focus', () => {
-      windowFocused = true;
-    });
-    window.addEventListener('blur', () => {
-      windowFocused = false;
-      releaseKbdNotes(false);
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        windowFocused = false;
-        releaseKbdNotes(false);
-      } else if (typeof document.hasFocus !== 'function' || document.hasFocus()) {
-        windowFocused = true;
-      }
-    });
-
-    topEl.midiChannel.addEventListener('change', () => {
-      releaseKbdNotes(false);
-      channel = Number(topEl.midiChannel.value) || defaultChannel;
-      topEl.midiChannel.blur();
-      saveSharedPrefs({ channel });
-      for (const eng of enginesById.values()) {
-        eng.onSharedChannelChange(channel);
-      }
-      getActiveEngine()?.ctx.setActionStatus(`MIDI Channel set to ${channel}`);
-    });
-
-    if (topEl.btnOpenSetupGuide && topEl.setupGuideDialog) {
-      topEl.btnOpenSetupGuide.addEventListener('click', () => openSetupGuide());
-    }
-    if (topEl.btnSetupClose && topEl.setupGuideDialog) {
-      topEl.btnSetupClose.addEventListener('click', () => closeSetupGuide());
-    }
-    if (topEl.setupGuideDialog) {
-      topEl.setupGuideDialog.addEventListener('cancel', (e) => {
-        e.preventDefault();
-        closeSetupGuide();
-      });
-    }
-    if (topEl.btnOpenSelftest) {
-      topEl.btnOpenSelftest.addEventListener('click', () => {
-        getActiveEngine()?.openSelfTestDialog?.();
-      });
-    }
-
-    topEl.modeSwitch?.querySelectorAll?.('.mode-switch-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        btn.blur?.();
-        switchMode(btn.dataset.modeId);
-      });
-    });
-
-    for (const eng of enginesById.values()) {
-      await eng.boot();
-      eng.onSharedChannelChange(channel);
-    }
-
-    sharedMidiHost.init();
-    probeLoadedBuildStamp();
-  }
-
-  return {
-    boot,
-    switchMode,
-    getActiveModeId: () => activeModeId,
-    getModeEngine: (id) => enginesById.get(id) || null,
-  };
 }
