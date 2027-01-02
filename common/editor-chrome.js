@@ -373,6 +373,15 @@ function renderTopbarHtml({ meta, chrome, modes = null, activeModeIndex = 0 }) {
             ${setupMenuItemHtml}
             <a class="badge-menu-item" role="menuitem" href="./${esc(specFile)}" target="omino-synth-spec-${esc(filePrefix)}">Open MIDI Spec</a>
             <div class="badge-menu-divider" role="separator"></div>
+            <div class="badge-menu-theme-row" role="group" aria-label="Color Theme">
+              <span class="badge-menu-theme-label">Theme</span>
+              <span class="theme-switch">
+                <button type="button" class="theme-switch-btn" data-theme-choice="omino" aria-pressed="true">Omino</button>
+                <button type="button" class="theme-switch-btn" data-theme-choice="hardware" aria-pressed="false">Hardware</button>
+                <button type="button" class="theme-switch-btn" data-theme-choice="sheet" aria-pressed="false">Sheet</button>
+              </span>
+            </div>
+            <div class="badge-menu-divider" role="separator"></div>
             <button type="button" id="btn-open-selftest" class="badge-menu-item" role="menuitem">Run Hardware Self-Test…</button>
             <div id="badge-menu-version" class="badge-menu-meta hidden" aria-label="Loaded script timestamp"></div>
           </div>
@@ -1002,6 +1011,49 @@ function ensureFavicon(href = '../favicon.ico') {
   document.head.appendChild(link);
 }
 
+const THEME_STORAGE_KEY = 'omino-synth-editors-theme-v1';
+const VALID_THEMES = new Set(['omino', 'hardware', 'sheet']);
+
+function loadSavedTheme() {
+  try {
+    const val = localStorage.getItem(THEME_STORAGE_KEY);
+    return VALID_THEMES.has(val) ? val : 'omino';
+  } catch {
+    return 'omino';
+  }
+}
+
+function applyTheme(theme, rootEl = null) {
+  const next = VALID_THEMES.has(theme) ? theme : 'omino';
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.theme = next;
+  }
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage errors
+  }
+  const btns = (rootEl || document)?.querySelectorAll?.('.theme-switch-btn') || [];
+  for (const btn of btns) {
+    const active = btn.dataset?.themeChoice === next;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  return next;
+}
+
+function bindThemeSwitch(rootEl) {
+  const initial = loadSavedTheme();
+  applyTheme(initial, rootEl);
+  const btns = rootEl?.querySelectorAll?.('.theme-switch-btn') || [];
+  for (const btn of btns) {
+    btn.addEventListener('click', () => {
+      const choice = btn.dataset?.themeChoice;
+      applyTheme(choice, rootEl);
+    });
+  }
+}
+
 export function mountEditorChrome(driver, rootEl = document.getElementById('editor-root')) {
   if (!rootEl) {
     throw new Error('mountEditorChrome: missing #editor-root container');
@@ -1009,6 +1061,7 @@ export function mountEditorChrome(driver, rootEl = document.getElementById('edit
   ensureFavicon();
   rootEl.innerHTML = renderEditorChromeHtml(driver);
   bindPopoverMenus(rootEl);
+  bindThemeSwitch(rootEl);
   return rootEl;
 }
 
@@ -1019,5 +1072,6 @@ export function mountMultiModeChrome(config, rootEl = document.getElementById('e
   ensureFavicon();
   rootEl.innerHTML = renderMultiModeChromeHtml(config);
   bindPopoverMenus(rootEl);
+  bindThemeSwitch(rootEl);
   return rootEl;
 }

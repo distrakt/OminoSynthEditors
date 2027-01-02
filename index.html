@@ -5,16 +5,200 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Omino Synth Editors</title>
   <link rel="icon" href="favicon.ico" />
-  <meta name="description" content="Free browser-based patch editors and librarians (Web MIDI, no install) for Sequential Circuits MAX, Oberheim Matrix-1000, Behringer Pro-800, Waldorf Blofeld, Kawai K4/K4r, Kawai XD-5, Behringer DeepMind 12, and Roland JP-8000." />
+  <meta name="description" content="Free browser-based patch editors and librarians (Web MIDI, no install) for Sequential Circuits MAX, Oberheim Matrix-1000, Behringer Pro-800, Waldorf Blofeld, Kawai K4/K4r, Kawai XD-5, Behringer DeepMind 12, Roland JP-8000, and Yamaha FB-01." />
   <meta property="og:title" content="Omino Synth Editors" />
   <meta property="og:description" content="Free browser-based Web MIDI patch editors and librarians for hardware synthesizers — zero install, Qwerty Play, and lossless SysEx." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://distrakt.github.io/OminoSynthEditors/" />
   <meta property="og:image" content="https://distrakt.github.io/OminoSynthEditors/images/screenshot1.jpg" />
   <link rel="stylesheet" href="common/styles.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('omino-synth-editors-theme-v1');
+        if (t === 'omino' || t === 'hardware' || t === 'sheet') {
+          document.documentElement.dataset.theme = t;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    .chassis-launcher {
+      max-width: 1120px;
+      margin: 18px auto 14px;
+    }
+
+    .launcher-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .launcher-grid-wrap {
+      padding: 14px;
+    }
+
+    .synth-card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 10px;
+    }
+
+    .synth-card {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      transition: background 0.1s ease, border-color 0.1s ease;
+    }
+
+    .synth-card:hover {
+      background: var(--bg-control-hover);
+      border-color: var(--border-hover);
+    }
+
+    .synth-card-main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 12px 10px;
+      color: var(--text-primary);
+      text-decoration: none;
+    }
+
+    .synth-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .synth-card-top .brand-badge {
+      width: 44px;
+      height: 30px;
+      font-size: 11px;
+      letter-spacing: 0.05em;
+    }
+
+    .synth-card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .synth-card-maker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .synth-card-model {
+      font-size: 16px;
+      font-weight: 800;
+      line-height: 1.2;
+      color: var(--text-reading);
+    }
+
+    .synth-card-sub {
+      margin-top: 3px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: var(--text-secondary);
+    }
+
+    .synth-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--bg-subpanel);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+
+    .synth-card-open {
+      font-weight: 700;
+      color: var(--sci-amber);
+      text-decoration: none;
+    }
+
+    .synth-card-open:hover {
+      text-decoration: underline;
+    }
+
+    .synth-card-spec {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    .synth-card-spec:hover {
+      color: var(--text-reading);
+      text-decoration: underline;
+    }
+
+    .synth-card-top .status-pill {
+      height: 20px;
+      padding: 0 7px;
+      font-size: 10px;
+    }
+
+    .launcher-footer-racks {
+      max-width: 1120px;
+      margin: 0 auto 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .chassis-launcher-rack {
+      max-width: 1120px;
+      margin: 0;
+      scroll-margin-top: 12px;
+    }
+
+    .spec-index-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 6px;
+      padding: 12px 14px;
+    }
+
+    .spec-index-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .spec-index-link:hover {
+      background: var(--bg-control-hover);
+      border-color: var(--border-hover);
+    }
+
+    .spec-index-link .spec-arrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+  </style>
 </head>
 <body>
-  <div class="chassis chassis-narrow">
+  <div class="chassis chassis-launcher">
     <header class="topbar">
       <div class="brand">
         <div class="brand-badge brand-badge-om" aria-hidden="true">OM</div>
@@ -23,210 +207,345 @@
           <p class="subtitle">Browser-Based SysEx Voice &amp; Patch Group Editors</p>
         </div>
       </div>
+
+      <div class="launcher-topbar-right">
+        <div class="badge-menu-theme-row" role="group" aria-label="Color Theme">
+          <span class="badge-menu-theme-label">Theme</span>
+          <span class="theme-switch">
+            <button type="button" class="theme-switch-btn" data-theme-choice="omino" aria-pressed="true">Omino</button>
+            <button type="button" class="theme-switch-btn" data-theme-choice="hardware" aria-pressed="false">Hardware</button>
+            <button type="button" class="theme-switch-btn" data-theme-choice="sheet" aria-pressed="false">Sheet</button>
+          </span>
+        </div>
+      </div>
     </header>
 
-    <main class="launcher-body">
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./Max/" target="omino-synth-editor-max">
-          <span class="brand-badge" aria-hidden="true">MAX</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Sequential Circuits MAX</span>
-            <span class="launcher-link-sub">6-Voice Analog Synth &middot; 35 Parameters &middot; 19-Slot Patch Group</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+    <main class="launcher-grid-wrap">
+      <div class="synth-card-grid">
+        <article class="synth-card">
+          <a class="synth-card-main" href="./Max/" target="omino-synth-editor-max">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">MAX</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Sequential Circuits</span>
+              <span class="synth-card-model">MAX</span>
+              <span class="synth-card-sub">6-Voice Analog · 35 Params · 19-Slot Group</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./Max/" target="omino-synth-editor-max">Open &rarr;</a>
+            <a class="synth-card-spec" href="./Max/maxMidiImplementation.html" target="omino-synth-spec-max">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./Matrix1000/" target="omino-synth-editor-matrix1000">
-          <span class="brand-badge" aria-hidden="true">M1K</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Oberheim Matrix-1000</span>
-            <span class="launcher-link-sub">6-Voice Analog Module &middot; Core + Deep Dive &middot; 10-Bus Mod Matrix</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./Matrix1000/" target="omino-synth-editor-matrix1000">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">M1K</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Oberheim</span>
+              <span class="synth-card-model">Matrix-1000</span>
+              <span class="synth-card-sub">6-Voice Analog · 10-Bus Mod Matrix · Deep Dive</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./Matrix1000/" target="omino-synth-editor-matrix1000">Open &rarr;</a>
+            <a class="synth-card-spec" href="./Matrix1000/matrix1000MidiImplementation.html" target="omino-synth-spec-matrix1000">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./Pro800/" target="omino-synth-editor-pro800">
-          <span class="brand-badge" aria-hidden="true">P800</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Behringer Pro-800</span>
-            <span class="launcher-link-sub">8-Voice Analog Synth (FW 1.4.4+) &middot; Core + Deep Dive</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./Pro800/" target="omino-synth-editor-pro800">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">P800</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Behringer</span>
+              <span class="synth-card-model">Pro-800</span>
+              <span class="synth-card-sub">8-Voice Analog (FW 1.4.4+) · Core + Deep Dive</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./Pro800/" target="omino-synth-editor-pro800">Open &rarr;</a>
+            <a class="synth-card-spec" href="./Pro800/pro800MidiImplementation.html" target="omino-synth-spec-pro800">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./Blofeld/" target="omino-synth-editor-blofeld">
-          <span class="brand-badge" aria-hidden="true">BLO</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Waldorf Blofeld</span>
-            <span class="launcher-link-sub">Wavetable &amp; VA Synth &middot; Core + Deep Dive &middot; 16-Slot Groups (A001–H128)</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./Blofeld/" target="omino-synth-editor-blofeld">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">BLO</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Waldorf</span>
+              <span class="synth-card-model">Blofeld</span>
+              <span class="synth-card-sub">Wavetable &amp; VA · 16-Slot Groups (A001–H128)</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./Blofeld/" target="omino-synth-editor-blofeld">Open &rarr;</a>
+            <a class="synth-card-spec" href="./Blofeld/blofeldMidiImplementation.html" target="omino-synth-spec-blofeld">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./K4r/" target="omino-synth-editor-k4r">
-          <span class="brand-badge" aria-hidden="true">K4r</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Kawai K4 / K4r</span>
-            <span class="launcher-link-sub">16-Bit Digital Synth &middot; 2-Source / 4-Source Deep Dive &middot; 16-Slot Banks (A–D)</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./K4r/" target="omino-synth-editor-k4r">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">K4r</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Kawai</span>
+              <span class="synth-card-model">K4 / K4r</span>
+              <span class="synth-card-sub">16-Bit Digital · 2/4-Source · Banks A–D</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./K4r/" target="omino-synth-editor-k4r">Open &rarr;</a>
+            <a class="synth-card-spec" href="./K4r/k4rMidiImplementation.html" target="omino-synth-spec-k4r">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./XD5/" target="omino-synth-editor-xd5">
-          <span class="brand-badge" aria-hidden="true">XD-5</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Kawai XD-5</span>
-            <span class="launcher-link-sub">16-Bit Digital Percussion Synth &middot; 256 ROM Waves &middot; 4-Source Single (A–D, D-16 Scratch)</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./XD5/" target="omino-synth-editor-xd5">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">XD-5</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Kawai</span>
+              <span class="synth-card-model">XD-5</span>
+              <span class="synth-card-sub">16-Bit Percussion · 256 Waves · Single + Kit</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./XD5/" target="omino-synth-editor-xd5">Open &rarr;</a>
+            <a class="synth-card-spec" href="./XD5/xd5MidiImplementation.html" target="omino-synth-spec-xd5">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./DeepMind12/" target="omino-synth-editor-deepmind12">
-          <span class="brand-badge" aria-hidden="true">DM12</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Behringer DeepMind 12</span>
-            <span class="launcher-link-sub">12-Voice Analog Poly &middot; 4-Slot TC/KT FX &middot; 8-Bus Mod &middot; 32-Step Seq</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./DeepMind12/" target="omino-synth-editor-deepmind12">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">DM12</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Behringer</span>
+              <span class="synth-card-model">DeepMind 12</span>
+              <span class="synth-card-sub">12-Voice Analog · 4-Slot FX · 8-Bus Mod · Seq</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./DeepMind12/" target="omino-synth-editor-deepmind12">Open &rarr;</a>
+            <a class="synth-card-spec" href="./DeepMind12/deepmind12MidiImplementation.html" target="omino-synth-spec-deepmind12">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./JP8000/" target="omino-synth-editor-jp8000">
-          <span class="brand-badge" aria-hidden="true">JP8K</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Roland JP-8000</span>
-            <span class="launcher-link-sub">8-Voice Super Saw Synth &middot; Velocity &amp; Ribbon Assign &middot; Upper/Lower Temp</span>
-          </span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
-      </div>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./JP8000/" target="omino-synth-editor-jp8000">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">JP8K</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Roland</span>
+              <span class="synth-card-model">JP-8000</span>
+              <span class="synth-card-sub">8-Voice Super Saw · Vel/Rib Assign · Upper/Lower</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./JP8000/" target="omino-synth-editor-jp8000">Open &rarr;</a>
+            <a class="synth-card-spec" href="./JP8000/jp8000MidiImplementation.html" target="omino-synth-spec-jp8000">MIDI Spec &#8599;</a>
+          </div>
+        </article>
 
-      <div class="launcher-row">
-        <a class="launcher-card-link" href="./FB01/" target="omino-synth-editor-fb01">
-          <span class="brand-badge" aria-hidden="true">FB01</span>
-          <span class="launcher-link-text">
-            <span class="launcher-link-title">Yamaha FB-01</span>
-            <span class="launcher-link-sub">Experimental &middot; Built from MIDI spec, not yet verified on physical hardware &middot; 4-Op FM (96 RAM + 240 ROM)</span>
-          </span>
-          <span class="status-pill status-warn"><span class="led" aria-hidden="true"></span>Untested</span>
-          <span class="launcher-link-go">Open &rarr;</span>
-        </a>
+        <article class="synth-card">
+          <a class="synth-card-main" href="./FB01/" target="omino-synth-editor-fb01">
+            <div class="synth-card-top">
+              <span class="brand-badge" aria-hidden="true">FB01</span>
+              <span class="status-pill status-warn"><span class="led" aria-hidden="true"></span>Untested</span>
+            </div>
+            <div class="synth-card-body">
+              <span class="synth-card-maker">Yamaha</span>
+              <span class="synth-card-model">FB-01</span>
+              <span class="synth-card-sub">Experimental · Built from MIDI spec, not yet verified on hardware · 4-Op FM</span>
+            </div>
+          </a>
+          <div class="synth-card-foot">
+            <a class="synth-card-open" href="./FB01/" target="omino-synth-editor-fb01">Open &rarr;</a>
+            <a class="synth-card-spec" href="./FB01/fb01MidiImplementation.html" target="omino-synth-spec-fb01">MIDI Spec &#8599;</a>
+          </div>
+        </article>
       </div>
     </main>
   </div>
-  <div class="chassis chassis-narrow chassis-intro">
-    <details class="intro-rack">
-      <summary>
-        <div class="brand">
-          <div class="brand-badge brand-badge-amber" aria-hidden="true">?</div>
-          <div class="brand-text">
-            <h2 class="intro-rack-title">INTRODUCTION</h2>
-            <p class="subtitle">Welcome, Requirements &amp; Key Concepts</p>
+
+  <div class="launcher-footer-racks">
+    <div class="chassis chassis-launcher-rack chassis-intro">
+      <details class="intro-rack">
+        <summary>
+          <div class="brand">
+            <div class="brand-badge brand-badge-om" aria-hidden="true">MI</div>
+            <div class="brand-text">
+              <h2 class="intro-rack-title">MIDI IMPLEMENTATIONS</h2>
+              <p class="subtitle">Reference Specs &amp; Hardware Quirks for Every Editor</p>
+            </div>
           </div>
+          <span class="intro-disclosure" aria-hidden="true">&#9656;</span>
+        </summary>
+        <div class="spec-index-grid">
+          <a class="spec-index-link" href="./Max/maxMidiImplementation.html" target="omino-synth-spec-max"><span>Sequential Circuits MAX</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./Matrix1000/matrix1000MidiImplementation.html" target="omino-synth-spec-matrix1000"><span>Oberheim Matrix-1000</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./Pro800/pro800MidiImplementation.html" target="omino-synth-spec-pro800"><span>Behringer Pro-800</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./Blofeld/blofeldMidiImplementation.html" target="omino-synth-spec-blofeld"><span>Waldorf Blofeld</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./K4r/k4rMidiImplementation.html" target="omino-synth-spec-k4r"><span>Kawai K4 / K4r</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./XD5/xd5MidiImplementation.html" target="omino-synth-spec-xd5"><span>Kawai XD-5</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./DeepMind12/deepmind12MidiImplementation.html" target="omino-synth-spec-deepmind12"><span>Behringer DeepMind 12</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./JP8000/jp8000MidiImplementation.html" target="omino-synth-spec-jp8000"><span>Roland JP-8000</span><span class="spec-arrow">&#8599;</span></a>
+          <a class="spec-index-link" href="./FB01/fb01MidiImplementation.html" target="omino-synth-spec-fb01"><span>Yamaha FB-01</span><span class="spec-arrow">&#8599;</span></a>
         </div>
-        <span class="intro-disclosure" aria-hidden="true">&#9656;</span>
-      </summary>
+      </details>
+    </div>
 
-      <div class="intro-rack-body">
-        <section class="intro-section">
-          <h3>Welcome</h3>
-          <p>
-            These editors exist because I was not fully satisfied with the existing offerings. My aim was to make every
-            synth accessible with the easiest, funnest parameters right up top, and all the more nuanced ones available
-            when needed. Also, I wanted to elegantly join the editing and librarian features. It&rsquo;s a tricky thing
-            no matter how you slice it, but reading the Key Concepts below will smooth the process.
-          </p>
-          <p class="intro-sig">&mdash; David Van Brink, 2026</p>
-        </section>
+    <div class="chassis chassis-launcher-rack chassis-intro">
+      <details class="intro-rack">
+        <summary>
+          <div class="brand">
+            <div class="brand-badge brand-badge-amber" aria-hidden="true">?</div>
+            <div class="brand-text">
+              <h2 class="intro-rack-title">INTRODUCTION</h2>
+              <p class="subtitle">Welcome, Requirements &amp; Key Concepts</p>
+            </div>
+          </div>
+          <span class="intro-disclosure" aria-hidden="true">&#9656;</span>
+        </summary>
 
-        <section class="intro-section">
-          <h3>Requirements</h3>
-          <p>
-            You must use a browser that supports Web MIDI. <strong>Chrome</strong> and <strong>Edge</strong> do.
-            Notably, Safari does not.
-          </p>
-        </section>
+        <div class="intro-rack-body">
+          <section class="intro-section">
+            <h3>Welcome</h3>
+            <p>
+              These editors exist because I was not fully satisfied with the existing offerings. My aim was to make every
+              synth accessible with the easiest, funnest parameters right up top, and all the more nuanced ones available
+              when needed. Also, I wanted to elegantly join the editing and librarian features. It&rsquo;s a tricky thing
+              no matter how you slice it, but reading the Key Concepts below will smooth the process.
+            </p>
+            <p class="intro-sig">&mdash; David Van Brink, 2026</p>
+          </section>
 
-        <section class="intro-section">
-          <h3>Key Concepts</h3>
+          <section class="intro-section">
+            <h3>Requirements</h3>
+            <p>
+              You must use a browser that supports Web MIDI. <strong>Chrome</strong> and <strong>Edge</strong> do.
+              Notably, Safari does not.
+            </p>
+          </section>
 
-          <p>
-            <strong>The Hard Part.</strong> Synth patches are precious. Keeping track of them is hard. Each patch can be in any of four different places!
-          </p>
-          <ul>
-            <li>Saved in a file</li>
-            <li>Unsaved in the editor</li>
-            <li>Unsaved but playable on the synthesizer</li>
-            <li>Saved in a synthesizer patch slot, ready for action</li>
-          </ul>
-          <p>
-            The definitions below are mostly about that. Oh, and there's some knobs and sliders, too.
-          </p>
+          <section class="intro-section">
+            <h3>Key Concepts</h3>
 
-          <dl class="intro-glossary">
-            <dt>Patch Group</dt>
-            <dd>(Or just Group.) A batch of patches.</dd>
-            <dt>Patch Group Slot</dt>
-            <dd>One entry in the patch group.</dd>
-            <dt>Synth Slot</dt>
-            <dd>A patch (aka program or preset) on the synth.</dd>
-            <dt>Scratch Patch</dt>
-            <dd>The one you&rsquo;re editing.</dd>
-          </dl>
+            <p>
+              <strong>The Hard Part.</strong> Synth patches are precious. Keeping track of them is hard. Each patch can be in any of four different places!
+            </p>
+            <ul>
+              <li>Saved in a file</li>
+              <li>Unsaved in the editor</li>
+              <li>Unsaved but playable on the synthesizer</li>
+              <li>Saved in a synthesizer patch slot, ready for action</li>
+            </ul>
+            <p>
+              The definitions below are mostly about that. Oh, and there's some knobs and sliders, too.
+            </p>
 
-          <dl class="intro-glossary">
-            <dt>Save</dt>
-            <dd>Save the scratch patch to the patch group, or save the group to a file on your computer.</dd>
-            <dt>Open</dt>
-            <dd>Read a file from your computer.</dd>
-            <dt>Store</dt>
-            <dd>Send a patch or group to the synth.</dd>
-            <dt>Fetch</dt>
-            <dd>Retrieve a patch or group from the synth.</dd>
-          </dl>
+            <dl class="intro-glossary">
+              <dt>Patch Group</dt>
+              <dd>(Or just Group.) A batch of patches.</dd>
+              <dt>Patch Group Slot</dt>
+              <dd>One entry in the patch group.</dd>
+              <dt>Synth Slot</dt>
+              <dd>A patch (aka program or preset) on the synth.</dd>
+              <dt>Scratch Patch</dt>
+              <dd>The one you&rsquo;re editing.</dd>
+            </dl>
 
-          <p>
-            <strong>Patch Group Sidebar.</strong> This is the left sidebar of the window. You work on a small batch of patches at a time, around 15 or 20 depending on the synth. Next to each slot of the sidebar are two colored
-            circles; hover the mouse over them to see the status and actions.
-          </p>
+            <dl class="intro-glossary">
+              <dt>Save</dt>
+              <dd>Save the scratch patch to the patch group, or save the group to a file on your computer.</dd>
+              <dt>Open</dt>
+              <dd>Read a file from your computer.</dd>
+              <dt>Store</dt>
+              <dd>Send a patch or group to the synth.</dd>
+              <dt>Fetch</dt>
+              <dd>Retrieve a patch or group from the synth.</dd>
+            </dl>
 
-          <p>
-            <strong>Patch Editor.</strong> This is most of the window, the sliders and controls that define the patch.
-            There are around three dozen that are always visible. Most synths have more controls than that, lots more!
-            Click the bottom &ldquo;Deep Dive&rdquo; bar to reveal the rest.
-          </p>
+            <p>
+              <strong>Patch Group Sidebar.</strong> This is the left sidebar of the window. You work on a small batch of patches at any time, around 15 or 20 depending on the synth. Next to each slot of the sidebar are two colored
+              circles; hover the mouse over them to see the status and actions.
+            </p>
 
-          <p>
-            <strong>Scratch Patch caution...</strong> When editing a patch, it lives on the synth in a scratch area. It's not saved until you save it! On some
-            synths the scratch area is the last user patch slot of the synth. (For example, on Sequential Circuits MAX, it uses
-            patch slot 99; on the Behringer Pro-800 it steals Bank D Patch 99.)
-          </p>
-        </section>
+            <p>
+              <strong>Patch Editor.</strong> This is most of the window, the sliders and controls that define the patch.
+              There are around three dozen that are always visible. Most synths have more controls than that, lots more!
+              Click the bottom &ldquo;Deep Dive&rdquo; bar to reveal the rest.
+            </p>
 
-        <section class="intro-section">
-          <h3>Experimental / Untested Editors</h3>
-          <p>
-            Editors marked <strong>Untested</strong> (such as the Yamaha FB-01) were implemented from the manufacturer&rsquo;s
-            MIDI specification without physical hardware on hand to verify them. Back up your synth&rsquo;s user memory before
-            using <strong>Store</strong>, test live editing and <strong>Fetch</strong> first, and if you own the hardware, try
-            <strong>Run Hardware Self-Test&hellip;</strong> from the top-left badge menu and share the report.
-          </p>
-        </section>
-      </div>
-    </details>
+            <p>
+              <strong>Scratch Patch caution...</strong> When editing a patch, it lives on the synth in a scratch area. It's not saved until you save it! On some
+              synths the scratch area is the last user patch slot of the synth. (For example, on Sequential Circuits MAX, it uses
+              patch slot 99; on the Behringer Pro-800 it steals Bank D Patch 99.)
+            </p>
+          </section>
+
+          <section class="intro-section">
+            <h3>Experimental / Untested Editors</h3>
+            <p>
+              Editors marked <strong>Untested</strong> (such as the Yamaha FB-01) were implemented from the manufacturer&rsquo;s
+              MIDI specification without physical hardware on hand to verify them. Back up your synth&rsquo;s user memory before
+              using <strong>Store</strong>, test live editing and <strong>Fetch</strong> first, and if you own the hardware, try
+              <strong>Run Hardware Self-Test&hellip;</strong> from the top-left badge menu and share the report.
+            </p>
+          </section>
+        </div>
+      </details>
+    </div>
   </div>
+
+  <script>
+    (function () {
+      var KEY = 'omino-synth-editors-theme-v1';
+      var VALID = { omino: true, hardware: true, sheet: true };
+      function apply(theme) {
+        var next = VALID[theme] ? theme : 'omino';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem(KEY, next); } catch (e) {}
+        var btns = document.querySelectorAll('.theme-switch-btn');
+        for (var i = 0; i < btns.length; i++) {
+          var active = btns[i].dataset.themeChoice === next;
+          btns[i].classList.toggle('active', active);
+          btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+        }
+      }
+      var initial = 'omino';
+      try {
+        var saved = localStorage.getItem(KEY);
+        if (VALID[saved]) initial = saved;
+      } catch (e) {}
+      apply(initial);
+      var btns = document.querySelectorAll('.theme-switch-btn');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].addEventListener('click', function () {
+          apply(this.dataset.themeChoice);
+        });
+      }
+      var racks = document.querySelectorAll('.intro-rack');
+      for (var j = 0; j < racks.length; j++) {
+        racks[j].addEventListener('toggle', function () {
+          if (this.open) {
+            var rack = this.closest('.chassis-launcher-rack') || this;
+            rack.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      }
+    })();
+  </script>
 </body>
 </html>
